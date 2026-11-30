@@ -20,10 +20,11 @@ public class SaveLettrage : IHttpHandler, IRequiresSessionState
         if (!AuthHelper.HasPermission("saisie"))
         { ctx.Response.StatusCode = 403; ctx.Response.Write("{\"success\":false,\"message\":\"Permission refusée\"}"); return; }
 
+        var serializer = new JavaScriptSerializer();
+
         try
         {
             string json = new System.IO.StreamReader(ctx.Request.InputStream).ReadToEnd();
-            var serializer = new JavaScriptSerializer();
             var data = serializer.Deserialize<Dictionary<string, object>>(json);
             if (data == null) { ctx.Response.Write("{\"success\":false,\"message\":\"Corps invalide.\"}"); return; }
 
@@ -59,8 +60,7 @@ public class SaveLettrage : IHttpHandler, IRequiresSessionState
                 {
                     try
                     {
-                        // 1. Vérification de l'équilibre
-                        decimal totalDebit = 0m, totalCredit = 0m;
+                        // --- 1) Préparation du IN (...) ---
                         var sqlIn = new List<string>();
                         var sqlParams = new List<SqlParameter>();
                         for (int i = 0; i < lineIds.Count; i++)
@@ -71,12 +71,26 @@ public class SaveLettrage : IHttpHandler, IRequiresSessionState
                         }
                         string inClause = string.Join(",", sqlIn);
 
+                        // --- 2) Vérification des lignes sélectionnées ---
+                        //     - doivent exister, être LETTRABLE, ne pas être déjà lettrées
+                        //     - doivent appartenir à une écriture VALIDEE
                         string sqlVerif = @"
-                            SELECT ID, SENS, MONTANT
-                            FROM FECRITURE_LIGNE
-                            WHERE ID IN (" + inClause + @")
-                              AND LETTRABLE = 1
-                              AND NOT EXISTS (SELECT 1 FROM FLETTRAGE_LIGNE fll INNER JOIN FLETTRAGE f ON f.ID=fll.LETTRAGE_ID WHERE fll.ECRITURE_LIGNE_ID = FECRITURE_LIGNE.ID AND f.DELETION_AT IS NULL)";
+                            SELECT l.ID, l.SENS, l.MONTANT, e.STATUT
+                            FROM FECRITURE_LIGNE l
+                            INNER JOIN FECRITURE e ON e.ID = l.ECRITURE_ID
+                            WHERE l.ID IN (" + inClause + @")
+                              AND l.LETTRABLE = 1
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM FLETTRAGE_LIGNE fll
+                                  INNER JOIN FLETTRAGE f ON f.ID = fll.LETTRAGE_ID
+                                  WHERE fll.ECRITURE_LIGNE_ID = l.ID
+                                    AND f.DELETION_AT IS NULL
+                              )";
+
+                        var foundStatuts = new List<string>();
+                        var foundSens    = new List<string>();
+                        var foundMontant = new List<decimal>();
+                        int unvalidatedCount = 0;
 
                         using (var cmd = new SqlCommand(sqlVerif, conn, tx))
                         {
@@ -85,12 +99,39 @@ public class SaveLettrage : IHttpHandler, IRequiresSessionState
                             {
                                 while (r.Read())
                                 {
-                                    string sens = r["SENS"].ToString();
-                                    decimal mnt = Convert.ToDecimal(r["MONTANT"]);
-                                    if (sens == "D") totalDebit += mnt;
-                                    if (sens == "C") totalCredit += mnt;
+                                    string statut = r["STATUT"] == DBNull.Value ? "" : r["STATUT"].ToString();
+                                    foundStatuts.Add(statut);
+                                    foundSens.Add(r["SENS"].ToString());
+                                    foundMontant.Add(Convert.ToDecimal(r["MONTANT"]));
+                                    if (!string.Equals(statut, "VALIDEE", StringComparison.OrdinalIgnoreCase))
+                                        unvalidatedCount++;
                                 }
                             }
+                        }
+
+                        // Toutes les lignes demandées doivent être trouvées (lettrables, pas déjà lettrées)
+                        if (foundStatuts.Count != lineIds.Count)
+                        {
+                            throw new Exception(
+                                "Certaines lignes sélectionnées sont introuvables, " +
+                                "déjà lettrées ou non lettrables. Rechargez la page et réessayez.");
+                        }
+
+                        // ⭐ Règle métier : uniquement les écritures VALIDEE
+                        if (unvalidatedCount > 0)
+                        {
+                            throw new Exception(
+                                "Le lettrage est refusé : " + unvalidatedCount +
+                                " ligne(s) appartiennent à des écritures non validées " +
+                                "(statut ≠ VALIDEE). Validez d'abord ces écritures.");
+                        }
+
+                        // --- 3) Vérification de l'équilibre ---
+                        decimal totalDebit = 0m, totalCredit = 0m;
+                        for (int i = 0; i < foundStatuts.Count; i++)
+                        {
+                            if (foundSens[i] == "D") totalDebit  += foundMontant[i];
+                            if (foundSens[i] == "C") totalCredit += foundMontant[i];
                         }
 
                         if (Math.Abs(totalDebit - totalCredit) > 0.01m)
@@ -98,7 +139,7 @@ public class SaveLettrage : IHttpHandler, IRequiresSessionState
                             throw new Exception("Le débit et le crédit sélectionnés ne sont pas équilibrés.");
                         }
 
-                        // 2. Création de l'entête FLETTRAGE
+                        // --- 4) Création de l'entête FLETTRAGE ---
                         using (var cmd = new SqlCommand(@"
                             INSERT INTO FLETTRAGE (ID, CODE, DATE_LETTRAGE, MONTANT, CREATED_BY, CREATED_AT)
                             VALUES (@id, @code, GETDATE(), @montant, @u, GETDATE())", conn, tx))
@@ -110,7 +151,7 @@ public class SaveLettrage : IHttpHandler, IRequiresSessionState
                             cmd.ExecuteNonQuery();
                         }
 
-                        // 3. Création des lignes FLETTRAGE_LIGNE
+                        // --- 5) Création des lignes FLETTRAGE_LIGNE ---
                         foreach (var id in lineIds)
                         {
                             using (var cmd = new SqlCommand(@"
@@ -135,12 +176,17 @@ public class SaveLettrage : IHttpHandler, IRequiresSessionState
                 }
             }
 
-            ctx.Response.Write(serializer.Serialize(new { success = true, message = "Lettrage effectué avec succès." }));
+            ctx.Response.Write(serializer.Serialize(new
+            {
+                success = true,
+                message = "Lettrage effectué avec succès.",
+                code    = lettrageCode
+            }));
         }
         catch (Exception ex)
         {
             ctx.Response.StatusCode = 500;
-            ctx.Response.Write(new JavaScriptSerializer().Serialize(new { success = false, message = ex.Message }));
+            ctx.Response.Write(serializer.Serialize(new { success = false, message = ex.Message }));
         }
     }
 

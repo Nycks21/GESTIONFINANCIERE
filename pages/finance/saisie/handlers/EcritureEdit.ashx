@@ -89,7 +89,7 @@ public class EcritureEdit : IHttpHandler, IRequiresSessionState
             { ctx.Response.Write("{\"success\":false,\"message\":\"Au moins une ligne est requise.\"}"); return; }
 
             // ═══════════════════════════════════════════════════════
-            // TOTAUX MONTANT + MONTANT_DEVISE
+            // PARSING DES LIGNES + TOTAUX
             // ═══════════════════════════════════════════════════════
             decimal totalD = 0, totalC = 0;
             decimal totalDDevise = 0, totalCDevise = 0;
@@ -101,13 +101,13 @@ public class EcritureEdit : IHttpHandler, IRequiresSessionState
                 if (string.IsNullOrEmpty(GetString(l, "compteId")) || !Guid.TryParse(GetString(l, "compteId"), out compteId))
                 { ctx.Response.Write("{\"success\":false,\"message\":\"Compte manquant sur une ligne.\"}"); return; }
 
-                decimal debit         = GetDecimal(l, "debit", 0);
-                decimal credit        = GetDecimal(l, "credit", 0);
-                decimal montantDevise = GetDecimal(l, "montantDevise", 0);
-                decimal coursLigne    = GetDecimal(l, "coursDevise", coursDevise);
+                decimal debit          = GetDecimal(l, "debit", 0);
+                decimal credit         = GetDecimal(l, "credit", 0);
+                decimal montantDevise  = GetDecimal(l, "montantDevise", 0);
+                decimal coursLigne     = GetDecimal(l, "coursDevise", coursDevise);
                 string dateEcheanceRaw = GetString(l, "dateEcheance");
                 DateTime dateEcheance;
-                int categorieJournal  = GetInt(l, "categorieJournal", 1); // ⭐ Récupération de la catégorie
+                int categorieJournal   = GetInt(l, "categorieJournal", 1);
 
                 if (debit < 0 || credit < 0 || montantDevise < 0
                     || (debit > 0 && credit > 0) || (debit == 0 && credit == 0))
@@ -138,17 +138,17 @@ public class EcritureEdit : IHttpHandler, IRequiresSessionState
                 string tiersStr = GetString(l, "tiersId");
                 if (!string.IsNullOrEmpty(tiersStr) && Guid.TryParse(tiersStr, out tiersId))
                     pl["TIERS_ID"] = tiersId;
-                pl["AUXILIAIRE"]         = GetString(l, "auxiliaire");
-                pl["LIBELLE"]            = GetString(l, "libelle");
-                pl["SENS"]               = sens;
-                pl["MONTANT"]            = montant;
-                pl["MONTANT_DEVISE"]     = montantDevise;
-                pl["COURS_DEVISE"]       = coursLigne;
-                pl["DATE_ECHEANCE"]      = string.IsNullOrEmpty(dateEcheanceRaw) ? null : (object)DateTime.ParseExact(
+                pl["AUXILIAIRE"]          = GetString(l, "auxiliaire");
+                pl["LIBELLE"]             = GetString(l, "libelle");
+                pl["SENS"]                = sens;
+                pl["MONTANT"]             = montant;
+                pl["MONTANT_DEVISE"]      = montantDevise;
+                pl["COURS_DEVISE"]        = coursLigne;
+                pl["DATE_ECHEANCE"]       = string.IsNullOrEmpty(dateEcheanceRaw) ? null : (object)DateTime.ParseExact(
                     dateEcheanceRaw, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-                pl["CATEGORIE_JOURNAL"]  = categorieJournal; // ⭐ Ajout
+                pl["CATEGORIE_JOURNAL"]   = categorieJournal;
                 pl["MODE_REGULARISATION"] = GetString(l, "modeRegularisation");
-                pl["SOURCE_FINANCEMENT"] = GetString(l, "sourceFinancement");
+                pl["SOURCE_FINANCEMENT"]  = GetString(l, "sourceFinancement");
 
                 for (int k = 1; k <= 10; k++)
                 {
@@ -252,21 +252,73 @@ public class EcritureEdit : IHttpHandler, IRequiresSessionState
                             cmdDel.ExecuteNonQuery();
                         }
 
-                        // ⭐ INSERTION NOUVELLES LIGNES (avec CATEGORIE_JOURNAL)
+                        // ═══════════════════════════════════════════════════════
+                        // ⭐ CHARGEMENT LETTRABLE depuis FPLAN1_ELEMENT UNIQUEMENT
+                        //    Règle métier : un compte est lettrable ⇔ il est
+                        //    présent dans FPLAN1_ELEMENT avec LETTRABLE = 1.
+                        // ═══════════════════════════════════════════════════════
+                        var lettrableMap = new Dictionary<Guid, bool>();
+                        var uniqueIds = new HashSet<Guid>();
+                        foreach (var pl in parsedLignes)
+                            uniqueIds.Add((Guid)pl["COMPTE_ID"]);
+
+                        if (uniqueIds.Count > 0)
+                        {
+                            var idList = new List<Guid>(uniqueIds);
+                            var paramNames = new string[idList.Count];
+                            string plan1Table = AuthHelperPlan.GetPlanTableName(1);
+
+                            using (var cmd = new SqlCommand())
+                            {
+                                cmd.Connection = conn;
+                                cmd.Transaction = tx;
+
+                                for (int i = 0; i < idList.Count; i++)
+                                {
+                                    paramNames[i] = "@cc" + i;
+                                    cmd.Parameters.AddWithValue(paramNames[i], idList[i]);
+                                }
+
+                                cmd.CommandText = @"
+                                    SELECT ID,
+                                           ISNULL(LETTRABLE, ISNULL(EST_AUXILIAIRE, 0)) AS LETTRABLE
+                                    FROM " + plan1Table + @"
+                                    WHERE ID IN (" + string.Join(",", paramNames) + @")
+                                      AND DELETION_AT IS NULL";
+
+                                using (var r = cmd.ExecuteReader())
+                                {
+                                    while (r.Read())
+                                    {
+                                        Guid g;
+                                        if (Guid.TryParse(r["ID"].ToString(), out g))
+                                            lettrableMap[g] = Convert.ToBoolean(r["LETTRABLE"]);
+                                    }
+                                }
+                            }
+                        }
+
+                        // ⭐ INSERTION NOUVELLES LIGNES (avec LETTRABLE depuis PLAN1)
                         int ordre = 1;
                         foreach (var l in parsedLignes)
                         {
+                            Guid cid = (Guid)l["COMPTE_ID"];
+                            bool lettrableFlag;
+                            bool lettrable = lettrableMap.TryGetValue(cid, out lettrableFlag) && lettrableFlag;
+
                             using (var cmd = new SqlCommand(@"
                                 INSERT INTO FECRITURE_LIGNE
                                     (ID, ECRITURE_ID, ORDRE, COMPTE_ID, COMPTE_PLAN_ORDER, TIERS_ID,
                                      AUXILIAIRE, LIBELLE, SENS, MONTANT, MONTANT_DEVISE, COURS_DEVISE,
-                                     DATE_ECHEANCE, MODE_REGULARISATION, CATEGORIE_JOURNAL,
+                                     DATE_ECHEANCE, MODE_REGULARISATION,
+                                     CATEGORIE_JOURNAL, LETTRABLE,
                                      PLAN1, PLAN2, PLAN3, PLAN4, PLAN5, PLAN6, PLAN7, PLAN8, PLAN9, PLAN10,
                                      SOURCE_FINANCEMENT, CREATED_BY, CREATED_AT)
                                 VALUES
                                     (@id, @eid, @o, @cid, @cpo, @tid,
                                      @aux, @lib, @sens, @mnt, @mntdev, @cours,
-                                     @echeance, @modeReg, @catj,
+                                     @echeance, @modeReg,
+                                     @catj, @lettrable,
                                      @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10,
                                      @src, @u, GETDATE())", conn, tx))
                             {
@@ -285,7 +337,8 @@ public class EcritureEdit : IHttpHandler, IRequiresSessionState
                                 cmd.Parameters.AddWithValue("@cours", l["COURS_DEVISE"]);
                                 cmd.Parameters.AddWithValue("@echeance", l["DATE_ECHEANCE"] ?? (object)DBNull.Value);
                                 cmd.Parameters.AddWithValue("@modeReg", string.IsNullOrEmpty((string)l["MODE_REGULARISATION"]) ? (object)DBNull.Value : l["MODE_REGULARISATION"]);
-                                cmd.Parameters.AddWithValue("@catj", l["CATEGORIE_JOURNAL"]); // ⭐ AJOUT
+                                cmd.Parameters.AddWithValue("@catj", l["CATEGORIE_JOURNAL"]);
+                                cmd.Parameters.AddWithValue("@lettrable", lettrable ? 1 : 0);
                                 cmd.Parameters.AddWithValue("@p1",  l["PLAN1"]  ?? (object)DBNull.Value);
                                 cmd.Parameters.AddWithValue("@p2",  l["PLAN2"]  ?? (object)DBNull.Value);
                                 cmd.Parameters.AddWithValue("@p3",  l["PLAN3"]  ?? (object)DBNull.Value);
@@ -350,7 +403,12 @@ public class EcritureEdit : IHttpHandler, IRequiresSessionState
         }
     }
 
-    private string EnsurePeriodeFromExercice(SqlConnection conn, SqlTransaction tx, string exerciceId, DateTime dateComptable, int userId)
+    // ============================================================
+    // Résolution / auto-création de la période
+    // ============================================================
+    private string EnsurePeriodeFromExercice(
+        SqlConnection conn, SqlTransaction tx,
+        string exerciceId, DateTime dateComptable, int userId)
     {
         DateTime dDebut, dFin;
         using (var cmd = new SqlCommand(@"
@@ -380,15 +438,19 @@ public class EcritureEdit : IHttpHandler, IRequiresSessionState
             object o = cmd.ExecuteScalar();
             if (o != null && o != DBNull.Value) return o.ToString();
         }
-        using (var cmd = new SqlCommand("SELECT COUNT(1) FROM FPERIODE WHERE EXERCICE_ID = @ex", conn, tx))
+
+        using (var cmd = new SqlCommand(
+            "SELECT COUNT(1) FROM FPERIODE WHERE EXERCICE_ID = @ex", conn, tx))
         {
             cmd.Parameters.AddWithValue("@ex", exerciceId);
             if (Convert.ToInt32(cmd.ExecuteScalar()) > 0)
                 throw new Exception("Aucune période ouverte ne correspond à la date comptable.");
         }
+
         string newId = Guid.NewGuid().ToString();
         using (var cmd = new SqlCommand(@"
-            INSERT INTO FPERIODE (ID, EXERCICE_ID, NUMERO, LIBELLE, DATE_DEBUT, DATE_FIN, STATUT, CREATED_BY, CREATED_AT)
+            INSERT INTO FPERIODE
+                (ID, EXERCICE_ID, NUMERO, LIBELLE, DATE_DEBUT, DATE_FIN, STATUT, CREATED_BY, CREATED_AT)
             VALUES (@id, @ex, 1, @lib, @dd, @df, 'OUVERTE', @u, GETDATE())", conn, tx))
         {
             cmd.Parameters.AddWithValue("@id",  newId);
@@ -399,9 +461,13 @@ public class EcritureEdit : IHttpHandler, IRequiresSessionState
             cmd.Parameters.AddWithValue("@u",   userId);
             cmd.ExecuteNonQuery();
         }
+
         return newId;
     }
 
+    // ============================================================
+    // Helpers
+    // ============================================================
     private string GetString(Dictionary<string, object> data, string key)
     { return data.ContainsKey(key) && data[key] != null ? data[key].ToString() : null; }
 

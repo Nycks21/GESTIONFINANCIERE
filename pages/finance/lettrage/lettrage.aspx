@@ -91,14 +91,17 @@
                           </td>
                         </tr>
 
-                        <tr v-else-if="!vm.hasAppliedFilters">
+                        <tr v-else-if="!vm.lines.length && emptyState">
                           <td colspan="8" class="table-empty">
-                            <i class="fas fa-mouse-pointer empty-state-icon"></i>
-                            <strong>Veuillez sélectionner un compte de tiers.</strong>
-                            <span>Le lettrage permet de rapprocher les factures et les règlements.</span>
+                            <i :class="emptyState.icon + ' empty-state-icon'"
+                              :style="emptyState.iconColor ? 'color:' + emptyState.iconColor + ';' : ''"></i>
+                            <strong>{{ emptyState.title }}</strong>
+                            <span v-html="emptyState.hintHtml"></span>
                           </td>
                         </tr>
-                        <tr v-else-if="!vm.lines.length">
+
+                        <tr v-else v-for="l in vm.lines" :key="l.ID"
+                          :class="{'row-selected': vm.selectedLines.includes(l.ID)}">
                           <td colspan="8" class="table-empty">
                             <i class="fas fa-check-circle empty-state-icon" style="color:#10B981;"></i>
                             <strong>Aucune ligne non lettrée.</strong>
@@ -266,6 +269,7 @@
       <script src="js/state.js?v=<%=AuthHelper.Version %>"></script>
       <script src="js/utils.js?v=<%=AuthHelper.Version %>"></script>
       <script src="js/plan-config.js?v=<%=AuthHelper.Version %>"></script>
+      <script src="js/ui.js?v=<%=AuthHelper.Version %>"></script>
       <script src="js/lettrage-vue.js?v=<%=AuthHelper.Version %>"></script>
     </form>
   </body>

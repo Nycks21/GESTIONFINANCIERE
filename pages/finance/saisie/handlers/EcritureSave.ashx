@@ -89,7 +89,7 @@ public class EcritureSave : IHttpHandler, IRequiresSessionState
             { ctx.Response.Write("{\"success\":false,\"message\":\"Au moins une ligne est requise.\"}"); return; }
 
             // ═══════════════════════════════════════════════════════
-            // TOTAUX MONTANT + MONTANT_DEVISE
+            // PARSING DES LIGNES + TOTAUX
             // ═══════════════════════════════════════════════════════
             decimal totalD = 0, totalC = 0;
             decimal totalDDevise = 0, totalCDevise = 0;
@@ -101,13 +101,13 @@ public class EcritureSave : IHttpHandler, IRequiresSessionState
                 if (string.IsNullOrEmpty(GetString(l, "compteId")) || !Guid.TryParse(GetString(l, "compteId"), out compteId))
                 { ctx.Response.Write("{\"success\":false,\"message\":\"Compte manquant sur une ligne.\"}"); return; }
 
-                decimal debit         = GetDecimal(l, "debit", 0);
-                decimal credit        = GetDecimal(l, "credit", 0);
-                decimal montantDevise = GetDecimal(l, "montantDevise", 0);
-                decimal coursLigne    = GetDecimal(l, "coursDevise", coursDevise);
+                decimal debit          = GetDecimal(l, "debit", 0);
+                decimal credit         = GetDecimal(l, "credit", 0);
+                decimal montantDevise  = GetDecimal(l, "montantDevise", 0);
+                decimal coursLigne     = GetDecimal(l, "coursDevise", coursDevise);
                 string dateEcheanceRaw = GetString(l, "dateEcheance");
                 DateTime dateEcheance;
-                int categorieJournal  = GetInt(l, "categorieJournal", 1);
+                int categorieJournal   = GetInt(l, "categorieJournal", 1);
 
                 if (debit < 0 || credit < 0 || montantDevise < 0
                     || (debit > 0 && credit > 0) || (debit == 0 && credit == 0))
@@ -138,17 +138,17 @@ public class EcritureSave : IHttpHandler, IRequiresSessionState
                 string tiersStr = GetString(l, "tiersId");
                 if (!string.IsNullOrEmpty(tiersStr) && Guid.TryParse(tiersStr, out tiersId))
                     pl["TIERS_ID"] = tiersId;
-                pl["AUXILIAIRE"]         = GetString(l, "auxiliaire");
-                pl["LIBELLE"]            = GetString(l, "libelle");
-                pl["SENS"]               = sens;
-                pl["MONTANT"]            = montant;
-                pl["MONTANT_DEVISE"]     = montantDevise;
-                pl["COURS_DEVISE"]       = coursLigne;
-                pl["DATE_ECHEANCE"]      = string.IsNullOrEmpty(dateEcheanceRaw) ? null : (object)DateTime.ParseExact(
+                pl["AUXILIAIRE"]          = GetString(l, "auxiliaire");
+                pl["LIBELLE"]             = GetString(l, "libelle");
+                pl["SENS"]                = sens;
+                pl["MONTANT"]             = montant;
+                pl["MONTANT_DEVISE"]      = montantDevise;
+                pl["COURS_DEVISE"]        = coursLigne;
+                pl["DATE_ECHEANCE"]       = string.IsNullOrEmpty(dateEcheanceRaw) ? null : (object)DateTime.ParseExact(
                     dateEcheanceRaw, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-                pl["CATEGORIE_JOURNAL"]  = categorieJournal;
+                pl["CATEGORIE_JOURNAL"]   = categorieJournal;
                 pl["MODE_REGULARISATION"] = GetString(l, "modeRegularisation");
-                pl["SOURCE_FINANCEMENT"] = GetString(l, "sourceFinancement");
+                pl["SOURCE_FINANCEMENT"]  = GetString(l, "sourceFinancement");
 
                 for (int k = 1; k <= 10; k++)
                 {
@@ -158,7 +158,6 @@ public class EcritureSave : IHttpHandler, IRequiresSessionState
                     else
                         pl["PLAN" + k] = null;
                 }
-
                 parsedLignes.Add(pl);
             }
 
@@ -297,10 +296,13 @@ public class EcritureSave : IHttpHandler, IRequiresSessionState
                             }
                         }
 
-                        // ═══════════════════════════════════════════════════
-                        // ⭐ Récupérer les codes des comptes (LETTRABLE)
-                        // ═══════════════════════════════════════════════════
-                        var compteCodes = new Dictionary<Guid, string>();
+                        // ═══════════════════════════════════════════════════════
+                        // ⭐ CHARGEMENT LETTRABLE depuis FPLAN1_ELEMENT UNIQUEMENT
+                        //    Règle métier : un compte est lettrable ⇔ il est
+                        //    présent dans FPLAN1_ELEMENT avec LETTRABLE = 1.
+                        //    Fallback EST_AUXILIAIRE pour les données legacy.
+                        // ═══════════════════════════════════════════════════════
+                        var lettrableMap = new Dictionary<Guid, bool>();
                         var uniqueIds = new HashSet<Guid>();
                         foreach (var pl in parsedLignes)
                             uniqueIds.Add((Guid)pl["COMPTE_ID"]);
@@ -309,6 +311,8 @@ public class EcritureSave : IHttpHandler, IRequiresSessionState
                         {
                             var idList = new List<Guid>(uniqueIds);
                             var paramNames = new string[idList.Count];
+                            string plan1Table = AuthHelperPlan.GetPlanTableName(1);
+
                             using (var cmd = new SqlCommand())
                             {
                                 cmd.Connection = conn;
@@ -320,8 +324,12 @@ public class EcritureSave : IHttpHandler, IRequiresSessionState
                                     cmd.Parameters.AddWithValue(paramNames[i], idList[i]);
                                 }
 
-                                cmd.CommandText = "SELECT ID, CODE FROM VW_ALL_PLAN_ELEMENTS WHERE ID IN ("
-                                                + string.Join(",", paramNames) + ")";
+                                cmd.CommandText = @"
+                                    SELECT ID,
+                                           ISNULL(LETTRABLE, ISNULL(EST_AUXILIAIRE, 0)) AS LETTRABLE
+                                    FROM " + plan1Table + @"
+                                    WHERE ID IN (" + string.Join(",", paramNames) + @")
+                                      AND DELETION_AT IS NULL";
 
                                 using (var r = cmd.ExecuteReader())
                                 {
@@ -329,27 +337,21 @@ public class EcritureSave : IHttpHandler, IRequiresSessionState
                                     {
                                         Guid g;
                                         if (Guid.TryParse(r["ID"].ToString(), out g))
-                                        {
-                                            string c = r["CODE"] == DBNull.Value ? "" : r["CODE"].ToString();
-                                            compteCodes[g] = c;
-                                        }
+                                            lettrableMap[g] = Convert.ToBoolean(r["LETTRABLE"]);
                                     }
                                 }
                             }
                         }
 
-                        // ═══════════════════════════════════════════════════
-                        // INSERTION DES LIGNES (avec LETTRABLE dynamique)
-                        // ═══════════════════════════════════════════════════
+                        // ═══════════════════════════════════════════════════════
+                        // INSERTION DES LIGNES (avec LETTRABLE depuis PLAN1)
+                        // ═══════════════════════════════════════════════════════
                         int ordre = 1;
                         foreach (var l in parsedLignes)
                         {
                             Guid cid = (Guid)l["COMPTE_ID"];
-                            string codeCompte;
-                            bool lettrable =
-                                compteCodes.TryGetValue(cid, out codeCompte)
-                                && !string.IsNullOrEmpty(codeCompte)
-                                && codeCompte.StartsWith("4");
+                            bool lettrableFlag;
+                            bool lettrable = lettrableMap.TryGetValue(cid, out lettrableFlag) && lettrableFlag;
 
                             using (var cmd = new SqlCommand(@"
                                 INSERT INTO FECRITURE_LIGNE
@@ -399,137 +401,8 @@ public class EcritureSave : IHttpHandler, IRequiresSessionState
                                 cmd.ExecuteNonQuery();
                             }
                         }
-                        // ⭐ FIN de la boucle des INSERT lignes
 
-                        // ═══════════════════════════════════════════════════════════
-                        // ⭐ LETTRAGE AUTOMATIQUE — exécuté UNE seule fois
-                        //    après l'insertion de toutes les lignes.
-                        //    Uniquement pour les créations (pas en édition).
-                        // ═══════════════════════════════════════════════════════════
-                        var lettrageSources = GetObjectList(data, "lettrageSources");
-                        if (lettrageSources.Count > 0 && !isEdit)
-                        {
-                            string lettrageId   = Guid.NewGuid().ToString();
-                            string lettrageCode = "L" + DateTime.Now.ToString("yyMMddHHmmss");
-
-                            decimal totalLettrage = 0;
-                            foreach (var src in lettrageSources)
-                                totalLettrage += GetDecimal(src, "montant", 0);
-
-                            // 1. Entête FLETTRAGE
-                            using (var cmdL = new SqlCommand(@"
-                                INSERT INTO FLETTRAGE (ID, CODE, DATE_LETTRAGE, MONTANT, ACTIVE, CREATED_BY, CREATED_AT)
-                                VALUES (@id, @code, CAST(GETDATE() AS DATE), @mnt, 1, @u, GETDATE())", conn, tx))
-                            {
-                                cmdL.Parameters.AddWithValue("@id", lettrageId);
-                                cmdL.Parameters.AddWithValue("@code", lettrageCode);
-                                cmdL.Parameters.AddWithValue("@mnt", totalLettrage);
-                                cmdL.Parameters.AddWithValue("@u", userId);
-                                cmdL.ExecuteNonQuery();
-                            }
-
-                            // 2. Map compte 4xxx → ligne trésorerie
-                            var tresorerieLignesMap = new Dictionary<Guid, string>();
-                            foreach (var pl in parsedLignes)
-                            {
-                                Guid cid = (Guid)pl["COMPTE_ID"];
-                                string codeC;
-                                if (compteCodes.TryGetValue(cid, out codeC)
-                                    && codeC.StartsWith("4")
-                                    && !tresorerieLignesMap.ContainsKey(cid))
-                                {
-                                    using (var cmdFind = new SqlCommand(@"
-                                        SELECT TOP 1 ID FROM FECRITURE_LIGNE
-                                        WHERE ECRITURE_ID = @eid AND COMPTE_ID = @cid
-                                        ORDER BY ORDRE DESC", conn, tx))
-                                    {
-                                        cmdFind.Parameters.AddWithValue("@eid", finalId);
-                                        cmdFind.Parameters.AddWithValue("@cid", cid);
-                                        object o = cmdFind.ExecuteScalar();
-                                        if (o != null && o != DBNull.Value)
-                                            tresorerieLignesMap[cid] = o.ToString();
-                                    }
-                                }
-                            }
-
-                            // 3. Liens FLETTRAGE_LIGNE (OD + trésorerie)
-                            //    HashSet pour dédupliquer les ECRITURE_LIGNE_ID
-                            var insertedLineIds = new HashSet<string>();
-
-                            foreach (var src in lettrageSources)
-                            {
-                                string srcLineId = GetString(src, "ecritureLigneId");
-                                decimal montant  = GetDecimal(src, "montant", 0);
-
-                                Guid srcGuid;
-                                if (string.IsNullOrEmpty(srcLineId) || !Guid.TryParse(srcLineId, out srcGuid))
-                                    continue;
-
-                                // Ligne 1 : ligne OD
-                                if (!insertedLineIds.Contains(srcLineId))
-                                {
-                                    using (var cmd1 = new SqlCommand(@"
-                                        INSERT INTO FLETTRAGE_LIGNE
-                                            (ID, LETTRAGE_ID, ECRITURE_LIGNE_ID, MONTANT_LETTRE, CREATED_BY, CREATED_AT)
-                                        VALUES
-                                            (@id, @lid, @elid, @mnt, @u, GETDATE())", conn, tx))
-                                    {
-                                        cmd1.Parameters.AddWithValue("@id", Guid.NewGuid().ToString());
-                                        cmd1.Parameters.AddWithValue("@lid", lettrageId);
-                                        cmd1.Parameters.AddWithValue("@elid", srcGuid);
-                                        cmd1.Parameters.AddWithValue("@mnt", montant);
-                                        cmd1.Parameters.AddWithValue("@u", userId);
-                                        cmd1.ExecuteNonQuery();
-                                    }
-                                    insertedLineIds.Add(srcLineId);
-                                }
-
-                                // Ligne 2 : ligne trésorerie (même compte)
-                                Guid compteGuid;
-                                if (Guid.TryParse(GetString(src, "compteId"), out compteGuid)
-                                    && tresorerieLignesMap.ContainsKey(compteGuid))
-                                {
-                                    string trLineId = tresorerieLignesMap[compteGuid];
-                                    if (!insertedLineIds.Contains(trLineId))
-                                    {
-                                        using (var cmd2 = new SqlCommand(@"
-                                            INSERT INTO FLETTRAGE_LIGNE
-                                                (ID, LETTRAGE_ID, ECRITURE_LIGNE_ID, MONTANT_LETTRE, CREATED_BY, CREATED_AT)
-                                            VALUES
-                                                (@id, @lid, @elid, @mnt, @u, GETDATE())", conn, tx))
-                                        {
-                                            cmd2.Parameters.AddWithValue("@id", Guid.NewGuid().ToString());
-                                            cmd2.Parameters.AddWithValue("@lid", lettrageId);
-                                            cmd2.Parameters.AddWithValue("@elid", trLineId);
-                                            cmd2.Parameters.AddWithValue("@mnt", montant);
-                                            cmd2.Parameters.AddWithValue("@u", userId);
-                                            cmd2.ExecuteNonQuery();
-                                        }
-                                        insertedLineIds.Add(trLineId);
-                                    }
-                                }
-                            }
-
-                            // 4. Audit lettrage
-                            try
-                            {
-                                using (var cmdLog = new SqlCommand(@"
-                                    INSERT INTO SECURITY_LOG (USER_ID, ACTION, DETAILS, CREATED_AT)
-                                    VALUES (@u, 'LETTRAGE_AUTO', @d, GETDATE())", conn, tx))
-                                {
-                                    cmdLog.Parameters.AddWithValue("@u", userId);
-                                    cmdLog.Parameters.AddWithValue("@d",
-                                        lettrageCode + " / " + lettrageSources.Count + " OD réglées");
-                                    cmdLog.ExecuteNonQuery();
-                                }
-                            }
-                            catch { }
-                        }
-                        // ⭐ FIN du bloc lettrage
-
-                        // ═══════════════════════════════════════════════════════════
-                        // Incrément DERNIER_NUMERO du journal (existant)
-                        // ═══════════════════════════════════════════════════════════
+                        // Incrément DERNIER_NUMERO
                         if (!isEdit)
                         {
                             using (var cmdUpd = new SqlCommand(@"
@@ -541,7 +414,7 @@ public class EcritureSave : IHttpHandler, IRequiresSessionState
                             }
                         }
 
-                        // Audit écriture (existant)
+                        // Audit
                         try
                         {
                             string ip = ctx.Request.UserHostAddress ?? "";
@@ -655,6 +528,9 @@ public class EcritureSave : IHttpHandler, IRequiresSessionState
         return newId;
     }
 
+    // ============================================================
+    // Helpers
+    // ============================================================
     private string GetString(Dictionary<string, object> data, string key)
     { return data.ContainsKey(key) && data[key] != null ? data[key].ToString() : null; }
 

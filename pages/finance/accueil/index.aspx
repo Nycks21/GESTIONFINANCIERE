@@ -65,11 +65,11 @@
                     </div>
 
                     <div class="fin-hero-actions">
-                        <a href="../ecritures/saisie/saisie.aspx" class="fin-hero-btn fin-hero-btn-primary">
+                        <a href="../saisie/saisie.aspx" class="fin-hero-btn fin-hero-btn-primary">
                             <i class="fas fa-plus"></i>
                             <span data-i18n="finance.hero.new_ecriture">Nouvelle écriture</span>
                         </a>
-                        <a href="../rapports/balance/balance.aspx" class="fin-hero-btn fin-hero-btn-ghost">
+                        <a href="../saisie/liste-ecritures.aspx" class="fin-hero-btn fin-hero-btn-ghost">
                             <i class="fas fa-chart-bar"></i>
                             <span data-i18n="finance.hero.view_reports">Voir les rapports</span>
                         </a>

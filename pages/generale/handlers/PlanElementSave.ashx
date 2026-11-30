@@ -33,12 +33,17 @@ public class PlanElementSave : IHttpHandler, IRequiresSessionState
             if (!int.TryParse(GetString(data, "planOrder"), out ordre) || ordre < 1 || ordre > 10)
             { ctx.Response.Write("{\"success\":false,\"message\":\"planOrder invalide.\"}"); return; }
 
-            string code          = (GetString(data, "code") ?? "").Trim().ToUpperInvariant();
-            string libelle       = (GetString(data, "libelle") ?? "").Trim();
-            string parentId      = GetString(data, "parentId");
-            bool   actif         = GetBool(data, "active", true);
-            bool   estAuxiliaire = GetBool(data, "estAuxiliaire", false);
+            string code             = (GetString(data, "code") ?? "").Trim().ToUpperInvariant();
+            string libelle          = (GetString(data, "libelle") ?? "").Trim();
+            string parentId         = GetString(data, "parentId");
+            bool   actif            = GetBool(data, "active", true);
+            bool   estAuxiliaire    = GetBool(data, "estAuxiliaire", false);
             bool   restreindreTreso = GetBool(data, "restreindreImputTreso", false);
+
+            // ⭐ Règle métier centralisée : une feuille est lettrable ⇔ elle est auxiliaire.
+            //    Évite la duplication `estAuxiliaire ? 1 : 0` dans UPDATE et INSERT,
+            //    et corrige l'erreur CS0103 (variable `lettrable` non déclarée).
+            bool lettrable = estAuxiliaire;
 
             // Spec §3 : la restriction ne s'applique qu'aux comptes "4…".
             // Garde-fou serveur — l'UI n'est jamais la seule source de vérité.
@@ -161,6 +166,7 @@ public class PlanElementSave : IHttpHandler, IRequiresSessionState
                                     LIBELLE = @lib,
                                     PARENT_ID = @parent,
                                     NIVEAU = @niv,
+                                    LETTRABLE = @let,
                                     ACTIVE = @act,
                                     EST_AUXILIAIRE = @aux,
                                     RESTREINDRE_IMPUT_TRESO = @rt,
@@ -174,6 +180,7 @@ public class PlanElementSave : IHttpHandler, IRequiresSessionState
                                 cmd.Parameters.AddWithValue("@lib", libelle);
                                 cmd.Parameters.AddWithValue("@parent", (object)parentGuid ?? DBNull.Value);
                                 cmd.Parameters.AddWithValue("@niv", niveau);
+                                cmd.Parameters.AddWithValue("@let", lettrable ? 1 : 0);
                                 cmd.Parameters.AddWithValue("@act", actif ? 1 : 0);
                                 cmd.Parameters.AddWithValue("@aux", estAuxiliaire ? 1 : 0);
                                 cmd.Parameters.AddWithValue("@rt", restreindreTreso ? 1 : 0);
@@ -186,12 +193,12 @@ public class PlanElementSave : IHttpHandler, IRequiresSessionState
                             string sqlInsert = @"
                                 INSERT INTO " + tableName + @"
                                     (ID, CODE, LIBELLE, PARENT_ID, NIVEAU, ORDRE,
-                                     TYPE_ELEMENT, ACTIVE, EST_AUXILIAIRE,
+                                     TYPE_ELEMENT, ACTIVE, EST_AUXILIAIRE, LETTRABLE,
                                      RESTREINDRE_IMPUT_TRESO,
                                      CREATED_BY, CREATED_AT)
                                 VALUES
                                     (@id, @code, @lib, @parent, @niv, @ordre,
-                                     'DETAIL', @act, @aux, @rt, @uid, GETDATE())";
+                                     'DETAIL', @act, @aux, @let, @rt, @uid, GETDATE())";
                             using (var cmd = new SqlCommand(sqlInsert, conn, tx))
                             {
                                 cmd.Parameters.AddWithValue("@id", finalId);
@@ -202,6 +209,7 @@ public class PlanElementSave : IHttpHandler, IRequiresSessionState
                                 cmd.Parameters.AddWithValue("@ordre", ordreElement);
                                 cmd.Parameters.AddWithValue("@act", actif ? 1 : 0);
                                 cmd.Parameters.AddWithValue("@aux", estAuxiliaire ? 1 : 0);
+                                cmd.Parameters.AddWithValue("@let", lettrable ? 1 : 0);
                                 cmd.Parameters.AddWithValue("@rt", restreindreTreso ? 1 : 0);
                                 cmd.Parameters.AddWithValue("@uid", userId);
                                 cmd.ExecuteNonQuery();

@@ -132,9 +132,6 @@
                       <button type="button" class="btn btn-sm btn-primary" @click="editEcriture(e.ID)" :title="t('correction.edit')">
                         <i class="fas fa-pen"></i>
                       </button>
-                      <button v-if="e.STATUT !== 'VALIDEE' && e.STATUT !== 'COMPTABILISEE'" type="button" class="btn btn-sm btn-success" @click="validateEcriture(e.ID)" :title="t('correction.validate')">
-                        <i class="fas fa-check"></i>
-                      </button>
                       <button type="button" class="btn btn-sm btn-danger" @click="deleteEcriture(e.ID)" :title="t('correction.delete')">
                         <i class="fas fa-trash"></i>
                       </button>

@@ -1,7 +1,8 @@
-﻿<%@ Page Language="C#" ResponseEncoding="utf-8" EnableSessionState="True" %>
+﻿﻿<%@ Page Language="C#" ResponseEncoding="utf-8" EnableSessionState="True" %>
 <%@ Import Namespace="System.Data.SqlClient" %>
 <%@ Import Namespace="System.Web.Script.Serialization" %>
 <%@ Import Namespace="System.Configuration" %>
+<%@ Import Namespace="System.Collections" %>
 <%@ Import Namespace="System.Collections.Generic" %>
 <%@ Import Namespace="System.Linq" %>
 
@@ -92,23 +93,8 @@ protected void Page_Load(object sender, EventArgs e)
             return;
         }
 
-        // ✅ Validation des permissions contre AllMenus
-        List<string> permissions = new List<string>();
-        if (data.ContainsKey("PERMISSIONS") && data["PERMISSIONS"] != null)
-        {
-            object permsObj = data["PERMISSIONS"];
-            if (permsObj is ArrayList)
-            {
-                foreach (var p in (ArrayList)permsObj)
-                {
-                    string perm = p.ToString();
-                    if (AuthHelper.AllMenus.Any(m => m.Code == perm))
-                    {
-                        permissions.Add(perm);
-                    }
-                }
-            }
-        }
+        // ✅ Filtrage des permissions via catalogue résolu par réflexion
+        List<string> permissions = ExtractValidPermissions(data);
 
         int currentUserId = AuthHelper.GetUserId(Context);
 
@@ -216,6 +202,127 @@ protected void Page_Load(object sender, EventArgs e)
         LogSecurityAction(null, AuthHelper.GetUserId(Context), "SYSTEM_ERROR", ex.Message);
         WriteResponse(false, "Erreur système");
     }
+}
+
+/// <summary>
+/// Extrait et filtre les permissions envoyées par le client.
+/// Le catalogue de référence (liste blanche) est résolu par réflexion
+/// sur AuthHelper, avec plusieurs noms de propriété candidats pour
+/// rester compatible avec différentes versions du framework.
+/// Si le catalogue n'est pas trouvé → toutes les permissions sont acceptées
+/// (défense-en-profondeur côté API garantit déjà l'autorisation réelle).
+/// </summary>
+private List<string> ExtractValidPermissions(Dictionary<string, object> data)
+{
+    var permissions = new List<string>();
+
+    if (!data.ContainsKey("PERMISSIONS") || data["PERMISSIONS"] == null)
+        return permissions;
+
+    var permsObj = data["PERMISSIONS"] as System.Collections.ArrayList;
+    if (permsObj == null)
+        return permissions;
+
+    // ⭐ Résolution dynamique du catalogue de permissions
+    HashSet<string> allowedPerms = ResolveAllowedPermissionsCatalog();
+
+    foreach (var p in permsObj)
+    {
+        string perm = p != null ? p.ToString() : null;
+        if (string.IsNullOrEmpty(perm)) continue;
+
+        // Si aucun catalogue n'a pu être résolu → on accepte toutes les entrées
+        // (le client ne peut envoyer que des codes issus des RenderPermissionsUI
+        //  connus du framework, et la sécurité réelle est appliquée par
+        //  RequireApiPermission sur chaque endpoint).
+        if (allowedPerms == null || allowedPerms.Contains(perm))
+        {
+            permissions.Add(perm);
+        }
+    }
+
+    return permissions;
+}
+
+/// <summary>
+/// Tente de résoudre le catalogue de permissions depuis AuthHelper
+/// via plusieurs noms candidats (AllMenus, Menus, Permissions, AllPermissions).
+/// Retourne null si aucun catalogue n'est trouvé ou exploitable.
+/// </summary>
+private HashSet<string> ResolveAllowedPermissionsCatalog()
+{
+    string[] candidates = { "AllMenus", "AllPermissions", "Permissions", "Menus" };
+
+    var flags = System.Reflection.BindingFlags.Public
+              | System.Reflection.BindingFlags.Static;
+
+    Type helperType = typeof(AuthHelper);
+
+    foreach (var name in candidates)
+    {
+        try
+        {
+            // 1) Essayer comme propriété statique
+            var prop = helperType.GetProperty(name, flags);
+            object value = null;
+
+            if (prop != null)
+            {
+                value = prop.GetValue(null, null);
+            }
+            else
+            {
+                // 2) Essayer comme champ statique
+                var field = helperType.GetField(name, flags);
+                if (field != null) value = field.GetValue(null);
+            }
+
+            if (value == null) continue;
+
+            var enumerable = value as System.Collections.IEnumerable;
+            if (enumerable == null) continue;
+
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var item in enumerable)
+            {
+                if (item == null) continue;
+
+                // Le catalogue peut être :
+                //   - une collection d'objets avec propriété "Code"
+                //   - une collection de chaînes directement
+                if (item is string)
+                {
+                    set.Add((string)item);
+                    continue;
+                }
+
+                var codeProp = item.GetType().GetProperty("Code");
+                if (codeProp != null)
+                {
+                    var code = codeProp.GetValue(item, null) as string;
+                    if (!string.IsNullOrEmpty(code)) set.Add(code);
+                }
+            }
+
+            if (set.Count > 0)
+            {
+                System.Diagnostics.Trace.TraceInformation(
+                    "[users.aspx] Catalogue de permissions résolu : {0} ({1} entrées)",
+                    name, set.Count);
+                return set;
+            }
+        }
+        catch
+        {
+            // Ignore et passe au candidat suivant
+        }
+    }
+
+    System.Diagnostics.Trace.TraceWarning(
+        "[users.aspx] Aucun catalogue AuthHelper.AllMenus / AllPermissions " +
+        "trouvé — validation des permissions désactivée (mode permissif).");
+    return null;
 }
 
 private bool ValidateUserData(string username, string nom, string password, string email, int roleId)

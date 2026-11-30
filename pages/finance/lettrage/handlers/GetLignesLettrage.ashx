@@ -27,7 +27,6 @@ public class GetLignesLettrage : IHttpHandler, IRequiresSessionState
             if (page < 1) page = 1;
             if (pageSize <= 0 || pageSize > 200) pageSize = 50;
 
-            // ⭐ Nouvelles entrées
             string compteId      = (ctx.Request.QueryString["compteId"]      ?? "").Trim();
             string auxiliaire    = (ctx.Request.QueryString["auxiliaire"]    ?? "").Trim();
             string dateDebutText = (ctx.Request.QueryString["dateDebut"]     ?? "").Trim();
@@ -43,32 +42,29 @@ public class GetLignesLettrage : IHttpHandler, IRequiresSessionState
             string connStr = AuthHelper.ConnectionString;
             var lignes = new List<Dictionary<string, object>>();
             int total = 0;
+            int unvalidatedCount = 0;
 
-            string whereClause = @" WHERE l.COMPTE_ID = @compteId
-                                      AND l.LETTRABLE = 1
-                                      AND NOT EXISTS (
-                                          SELECT 1 FROM FLETTRAGE_LIGNE fll
-                                          INNER JOIN FLETTRAGE f ON f.ID = fll.LETTRAGE_ID
-                                          WHERE fll.ECRITURE_LIGNE_ID = l.ID
-                                            AND f.DELETION_AT IS NULL
-                                      )";
+            // ⭐ Clause de base (commune à toutes les requêtes)
+            string baseWhere = @" WHERE l.COMPTE_ID = @compteId
+                                    AND l.LETTRABLE = 1";
+
             var parameters = new List<SqlParameter>();
             parameters.Add(new SqlParameter("@compteId", SqlDbType.UniqueIdentifier) { Value = compteGuid });
 
-            // ⭐ Filtre AUXILIAIRE (code tiers)
+            // Filtre AUXILIAIRE
             if (!string.IsNullOrEmpty(auxiliaire))
             {
-                whereClause += " AND l.AUXILIAIRE = @auxiliaire";
+                baseWhere += " AND l.AUXILIAIRE = @auxiliaire";
                 parameters.Add(new SqlParameter("@auxiliaire", SqlDbType.VarChar, 50) { Value = auxiliaire });
             }
 
-            // ⭐ Filtre DATE COMPTABLE du/au
+            // Filtre DATE COMPTABLE du/au
             DateTime dtDebut;
             if (!string.IsNullOrEmpty(dateDebutText)
                 && DateTime.TryParseExact(dateDebutText, "yyyy-MM-dd",
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out dtDebut))
             {
-                whereClause += " AND e.DATE_COMPTABLE >= @dateDebut";
+                baseWhere += " AND e.DATE_COMPTABLE >= @dateDebut";
                 parameters.Add(new SqlParameter("@dateDebut", SqlDbType.Date) { Value = dtDebut });
             }
 
@@ -77,24 +73,56 @@ public class GetLignesLettrage : IHttpHandler, IRequiresSessionState
                 && DateTime.TryParseExact(dateFinText, "yyyy-MM-dd",
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out dtFin))
             {
-                whereClause += " AND e.DATE_COMPTABLE <= @dateFin";
+                baseWhere += " AND e.DATE_COMPTABLE <= @dateFin";
                 parameters.Add(new SqlParameter("@dateFin", SqlDbType.Date) { Value = dtFin });
             }
+
+            // ⭐ NOT EXISTS partagé (exclut les lignes déjà lettrées)
+            const string notExistsLettrage = @"
+                AND NOT EXISTS (
+                    SELECT 1 FROM FLETTRAGE_LIGNE fll
+                    INNER JOIN FLETTRAGE f ON f.ID = fll.LETTRAGE_ID
+                    WHERE fll.ECRITURE_LIGNE_ID = l.ID
+                      AND f.DELETION_AT IS NULL
+                )";
+
+            // ⭐ Lignes lettrables = écritures VALIDEE uniquement
+            string whereValidated = baseWhere
+                + " AND e.STATUT = 'VALIDEE'"
+                + notExistsLettrage;
+
+            // ⭐ Lignes exclues car statut ≠ VALIDEE (pour le message UI)
+            string whereUnvalidated = baseWhere
+                + " AND e.STATUT <> 'VALIDEE'"
+                + notExistsLettrage;
 
             using (var conn = new SqlConnection(connStr))
             {
                 conn.Open();
 
+                // --- 1) Comptage total (VALIDEE uniquement) ---
                 string countSql = @"SELECT COUNT(*)
                                     FROM FECRITURE_LIGNE l
                                     INNER JOIN FECRITURE e ON e.ID = l.ECRITURE_ID
-                                    " + whereClause;
+                                    " + whereValidated;
                 using (var cmd = new SqlCommand(countSql, conn))
                 {
                     cmd.Parameters.AddRange(CloneParameters(parameters));
                     total = Convert.ToInt32(cmd.ExecuteScalar());
                 }
 
+                // --- 2) Comptage des lignes exclues (statut ≠ VALIDEE) ---
+                string countUnvalidatedSql = @"SELECT COUNT(*)
+                                               FROM FECRITURE_LIGNE l
+                                               INNER JOIN FECRITURE e ON e.ID = l.ECRITURE_ID
+                                               " + whereUnvalidated;
+                using (var cmd = new SqlCommand(countUnvalidatedSql, conn))
+                {
+                    cmd.Parameters.AddRange(CloneParameters(parameters));
+                    unvalidatedCount = Convert.ToInt32(cmd.ExecuteScalar());
+                }
+
+                // --- 3) Sélection paginée ---
                 string selectSql = @"
                     SELECT l.ID, l.LIBELLE, l.SENS, l.MONTANT,
                            e.NUMERO, e.REFERENCE, e.REFERENCE_FACTURE, e.DATE_COMPTABLE,
@@ -104,7 +132,7 @@ public class GetLignesLettrage : IHttpHandler, IRequiresSessionState
                     FROM FECRITURE_LIGNE l
                     INNER JOIN FECRITURE e ON e.ID = l.ECRITURE_ID
                     LEFT JOIN FJOURNAL j ON j.ID = e.JOURNAL_ID
-                    " + whereClause + @"
+                    " + whereValidated + @"
                     ORDER BY e.DATE_COMPTABLE ASC, e.NUMERO ASC
                     OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY";
 
@@ -130,7 +158,7 @@ public class GetLignesLettrage : IHttpHandler, IRequiresSessionState
                             d["REFERENCE_FACTURE"] = r["REFERENCE_FACTURE"] == DBNull.Value ? "" : r["REFERENCE_FACTURE"].ToString();
                             d["DATE_COMPTABLE"]    = Convert.ToDateTime(r["DATE_COMPTABLE"]).ToString("yyyy-MM-dd");
                             d["JOURNAL_CODE"]      = r["JOURNAL_CODE"] == DBNull.Value ? "" : r["JOURNAL_CODE"].ToString();
-                            d["LETTRAGE_CODE"]     = ""; // non lettré
+                            d["LETTRAGE_CODE"]     = "";
                             lignes.Add(d);
                         }
                     }
@@ -145,7 +173,8 @@ public class GetLignesLettrage : IHttpHandler, IRequiresSessionState
                 total = total,
                 totalPages = totalPages,
                 page = page,
-                pageSize = pageSize
+                pageSize = pageSize,
+                unvalidatedCount = unvalidatedCount   // ⭐ NOUVEAU
             }));
         }
         catch (SqlException sqlEx)

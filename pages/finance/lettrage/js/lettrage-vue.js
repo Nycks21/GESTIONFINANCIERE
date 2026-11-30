@@ -32,10 +32,10 @@
                 totalCreditSelected: 0,
                 difference: 0,
                 currentAccountCode: '',
-                currentAccountName: ''
+                currentAccountName: '',
+                unvalidatedCount: 0   // ⭐ NEW
             });
 
-            // ⭐ Nouveaux filtres
             const filters = reactive({
                 compteId: '',
                 auxiliaire: '',
@@ -64,12 +64,23 @@
                 return (lookup.tiers || []).filter(t => t.PLAN_ELEMENT_ID === filters.compteId);
             });
 
-            // ⭐ Reset auxiliaire quand le compte change
+            // ⭐ État vide calculé via LettrageUI
+            const emptyState = computed(() => {
+                if (!window.LettrageUI || typeof window.LettrageUI.computeEmptyState !== 'function') {
+                    return null;
+                }
+                return window.LettrageUI.computeEmptyState({
+                    loading: vm.loading,
+                    hasFilters: vm.hasAppliedFilters,
+                    linesCount: vm.lines.length,
+                    unvalidatedCount: vm.unvalidatedCount
+                });
+            });
+
             function onCompteChange() {
                 filters.auxiliaire = '';
             }
 
-            // ⭐ Reset la modale
             function resetFilterModal() {
                 filters.compteId = '';
                 filters.auxiliaire = '';
@@ -77,7 +88,6 @@
                 filters.dateFin = '';
             }
 
-            // ⭐ Computed : état du bouton Lettrer
             const canLettrage = computed(() => {
                 return vm.selectedLines.length >= 2
                     && vm.difference <= 0.01
@@ -93,10 +103,8 @@
                 return '';
             });
 
-            // ⭐ Chargement comptes + tiers (via GetSaisieLookups.ashx)
             async function loadLookups() {
                 try {
-                    // Comptes de tiers (4xxxx) depuis GetComptesByPlan
                     const urlComptes = API_SHARED + window.API.COMPTES_BY_PLAN
                                      + '?planOrder=1&onlyAuxiliaire=0';
                     const resComptes = await fetch(urlComptes);
@@ -107,7 +115,6 @@
                         );
                     }
 
-                    // Tiers (auxiliaires) depuis GetSaisieLookups
                     const resTiers = await fetch(API_SHARED + window.API.LOOKUPS);
                     const dataTiers = await resTiers.json();
                     if (dataTiers.success) {
@@ -121,11 +128,11 @@
                 }
             }
 
-            // ⭐ Chargement des lignes
             async function loadData() {
                 if (!vm.hasAppliedFilters) return;
                 vm.loading = true;
                 vm.selectedLines = [];
+                vm.unvalidatedCount = 0;
                 computeTotals();
 
                 try {
@@ -144,6 +151,7 @@
                         vm.lines = data.lignes || [];
                         vm.total = Number(data.total || 0);
                         vm.totalPages = Number(data.totalPages || 0);
+                        vm.unvalidatedCount = Number(data.unvalidatedCount || 0); // ⭐ NEW
 
                         const cpt = lookup.comptes.find(c => c.ID === appliedFilters.compteId);
                         if (cpt) {
@@ -156,16 +164,19 @@
                             await loadData();
                         }
                     } else {
-                        Swal.fire('Erreur', data.message || 'Erreur serveur', 'error');
+                        (window.LettrageUI && window.LettrageUI.showError)
+                            ? window.LettrageUI.showError(data.message || 'Erreur serveur')
+                            : Swal.fire('Erreur', data.message || 'Erreur serveur', 'error');
                     }
                 } catch (e) {
-                    Swal.fire('Erreur', e.message, 'error');
+                    (window.LettrageUI && window.LettrageUI.showError)
+                        ? window.LettrageUI.showError(e.message)
+                        : Swal.fire('Erreur', e.message, 'error');
                 } finally {
                     vm.loading = false;
                 }
             }
 
-            // ⭐ Sélection
             const isAllSelected = computed(() => {
                 return vm.lines.length > 0 && vm.selectedLines.length === vm.lines.length;
             });
@@ -198,7 +209,6 @@
                 computeTotals();
             }
 
-            // ⭐ Exécution du lettrage
             async function performLettrage() {
                 if (!canLettrage.value) {
                     Swal.fire({
@@ -236,16 +246,19 @@
                         vm.page = 1;
                         await loadData();
                     } else {
-                        Swal.fire('Erreur', data.message || 'Erreur serveur', 'error');
+                        (window.LettrageUI && window.LettrageUI.showError)
+                            ? window.LettrageUI.showError(data.message || 'Erreur serveur')
+                            : Swal.fire('Erreur', data.message || 'Erreur serveur', 'error');
                     }
                 } catch (e) {
-                    Swal.fire('Erreur', e.message, 'error');
+                    (window.LettrageUI && window.LettrageUI.showError)
+                        ? window.LettrageUI.showError(e.message)
+                        : Swal.fire('Erreur', e.message, 'error');
                 } finally {
                     vm.loading = false;
                 }
             }
 
-            // ⭐ Appliquer filtres
             function applyFilters() {
                 if (!filters.compteId) {
                     Swal.fire('Attention', 'Sélectionnez un compte.', 'warning');
@@ -256,12 +269,12 @@
                 vm.showFilterModal = false;
                 vm.page = 1;
                 vm.selectedLines = [];
+                vm.unvalidatedCount = 0;
                 computeTotals();
                 loadData();
             }
 
             function openFilterModal() {
-                // Pré-remplir avec les valeurs actuelles
                 Object.assign(filters, appliedFilters);
                 vm.showFilterModal = true;
             }
@@ -294,7 +307,7 @@
 
             return {
                 vm, filters, lookup, isAllSelected, filteredAuxiliaires,
-                canLettrage, lettrageDisabledReason,
+                canLettrage, lettrageDisabledReason, emptyState,
                 fmt, formatDate, t,
                 onCompteChange, resetFilterModal,
                 applyFilters, openFilterModal, closeFilterModal,

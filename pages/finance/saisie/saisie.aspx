@@ -166,9 +166,8 @@
                           </div>
                           <div class="eh-field">
                             <label data-i18n="saisie.col.cours"></label>
-                            <input type="text" id="ecrCours" class="form-control"
-                              inputmode="decimal" value="1" placeholder="4 500,00000000"
-                              maxlength="24" autocomplete="off" />
+                            <input type="text" id="ecrCours" class="form-control" inputmode="decimal" value="1"
+                              placeholder="4 500,00000000" maxlength="24" autocomplete="off" />
                           </div>
                           <div class="eh-field">
                             <label data-i18n="saisie.col.sub"></label>
@@ -365,66 +364,65 @@
       <!-- ═══════════════════════════════════════════════════════
      MODALE — Sélection des écritures OD à régler
      ═══════════════════════════════════════════════════════ -->
-<div id="odLettrageModal" class="modal" style="display:none;">
-    <div class="modal-content" style="max-width:1100px;">
-        <div class="modal-header">
+      <div id="odLettrageModal" class="modal" style="display:none;">
+        <div class="modal-content" style="max-width:1100px;">
+          <div class="modal-header">
             <h3><i class="fas fa-link"></i> Écritures OD à régler</h3>
             <span class="close" onclick="closeOdModal()">&times;</span>
-        </div>
-        <div class="modal-body" style="max-height:70vh; overflow-y:auto;">
+          </div>
+          <div class="modal-body" style="max-height:70vh; overflow-y:auto;">
             <!-- Recherche -->
             <div style="display:flex; gap:10px; margin-bottom:12px;">
-                <input id="odSearchInput" type="text" class="form-control"
-                       placeholder="Rechercher par N°, référence ou libellé..."
-                       style="flex:1;" />
-                <button type="button" class="btn btn-light" id="odBtnRefresh">
-                    <i class="fas fa-sync-alt"></i>
-                </button>
+              <input id="odSearchInput" type="text" class="form-control"
+                placeholder="Rechercher par N°, référence ou libellé..." style="flex:1;" />
+              <button type="button" class="btn btn-light" id="odBtnRefresh">
+                <i class="fas fa-sync-alt"></i>
+              </button>
             </div>
 
             <!-- Tableau -->
             <div style="overflow-x:auto; border:1px solid #dee2e6; border-radius:8px;">
-                <table class="grid-table" style="min-width:1000px;">
-                    <thead>
-                        <tr>
-                            <th style="width:40px;text-align:center;"></th>
-                            <th style="width:100px;">Date pièce</th>
-                            <th style="width:130px;">N° / Réf.</th>
-                            <th style="width:70px;">Journal</th>
-                            <th style="width:100px;">Compte</th>
-                            <th style="width:100px;">Auxiliaire</th>
-                            <th>Libellé</th>
-                            <th style="width:110px;text-align:right;">Montant init.</th>
-                            <th style="width:110px;text-align:right;">Réglé</th>
-                            <th style="width:110px;text-align:right;">Solde restant</th>
-                        </tr>
-                    </thead>
-                    <tbody id="odLettrageBody"></tbody>
-                </table>
+              <table class="grid-table" style="min-width:1000px;">
+                <thead>
+                  <tr>
+                    <th style="width:40px;text-align:center;"></th>
+                    <th style="width:100px;">Date pièce</th>
+                    <th style="width:130px;">N° / Réf.</th>
+                    <th style="width:70px;">Journal</th>
+                    <th style="width:100px;">Compte</th>
+                    <th style="width:100px;">Auxiliaire</th>
+                    <th>Libellé</th>
+                    <th style="width:110px;text-align:right;">Montant init.</th>
+                    <th style="width:110px;text-align:right;">Réglé</th>
+                    <th style="width:110px;text-align:right;">Solde restant</th>
+                  </tr>
+                </thead>
+                <tbody id="odLettrageBody"></tbody>
+              </table>
             </div>
 
             <!-- Pagination -->
             <div style="display:flex; justify-content:space-between; margin-top:12px;">
-                <div>
-                    <button type="button" class="btn btn-light btn-sm" id="odBtnPrev">
-                        <i class="fas fa-chevron-left"></i>
-                    </button>
-                    <button type="button" class="btn btn-light btn-sm" id="odBtnNext">
-                        <i class="fas fa-chevron-right"></i>
-                    </button>
-                </div>
+              <div>
+                <button type="button" class="btn btn-light btn-sm" id="odBtnPrev">
+                  <i class="fas fa-chevron-left"></i>
+                </button>
+                <button type="button" class="btn btn-light btn-sm" id="odBtnNext">
+                  <i class="fas fa-chevron-right"></i>
+                </button>
+              </div>
             </div>
-        </div>
-        <div class="modal-footer">
+          </div>
+          <div class="modal-footer">
             <button type="button" class="btn btn-secondary" id="odBtnClose">
-                <i class="fas fa-times"></i> Annuler
+              <i class="fas fa-times"></i> Annuler
             </button>
             <button type="button" class="btn btn-primary" id="odBtnValidate" disabled>
-                <i class="fas fa-link"></i> Lettrer la sélection
+              <i class="fas fa-link"></i> Lettrer la sélection
             </button>
+          </div>
         </div>
-    </div>
-</div>
+      </div>
 
       <div id="spinnerOverlay" aria-hidden="true">
         <div class="spinner"></div>
@@ -453,7 +451,24 @@
       <script src="js/od-modal.js?v=<%=AuthHelper.Version %>"></script>
       <script src="js/form.js?v=<%=AuthHelper.Version %>"></script>
       <script src="js/validation.js?v=<%=AuthHelper.Version %>"></script>
+      <script src="js/sql-errors.js?v=<%=AuthHelper.Version %>"></script>
       <script src="js/crud.js?v=<%=AuthHelper.Version %>"></script>
+      <script>
+        (function () {
+          if (typeof window.showErrorToast !== 'function') return;
+          if (window.showErrorToast._sqlPatched) return;
+
+          var _orig = window.showErrorToast;
+          window.showErrorToast = function (msg, opts) {
+            if (window.SqlErrors && msg && window.SqlErrors.translate(msg).matched) {
+              window.SqlErrors.show(msg);
+              return;
+            }
+            return _orig.apply(this, arguments);
+          };
+          window.showErrorToast._sqlPatched = true;
+        })();
+      </script>
       <script src="js/keyboard.js?v=<%=AuthHelper.Version %>"></script>
       <script src="js/init.js?v=<%=AuthHelper.Version %>"></script>
 
