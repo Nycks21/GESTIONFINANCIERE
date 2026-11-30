@@ -17,7 +17,8 @@ window.API = {
 window.DEFAULTS = {
     PAGE_SIZE: 10,
     SORT_FIELD: 'ORDRE',
-    SORT_ORDER: 'ASC'
+    SORT_ORDER: 'ASC',
+    C0DE: 'ASC'
 };
 
 window.HUB_SECTIONS = [

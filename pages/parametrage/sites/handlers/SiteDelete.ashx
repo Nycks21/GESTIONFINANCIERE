@@ -53,6 +53,15 @@ public class SiteDelete : IHttpHandler, IRequiresSessionState
             using (var conn = new SqlConnection(connStr))
             {
                 conn.Open();
+                Guid siteGuid;
+                if (!Guid.TryParse(id, out siteGuid)
+                    || !SiteAccessHelper.CanAccessSite(conn, null, ctx, siteGuid))
+                {
+                    ctx.Response.StatusCode = 403;
+                    ctx.Response.Write(serializer.Serialize(new
+                    { success = false, message = "Vous n'êtes pas autorisé à supprimer ce site." }));
+                    return;
+                }
 
                 // =====================================================
                 // 1) Vérifier existence + récupérer le CODE du site

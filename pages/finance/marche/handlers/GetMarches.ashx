@@ -55,6 +55,9 @@ public class GetMarches : IHttpHandler, IRequiresSessionState
 
                 string whereClause = " WHERE m.DELETION_AT IS NULL ";
                 var parameters = new List<SqlParameter>();
+                whereClause += " AND " + SiteAccessHelper.SiteScopeSql("m.SITE_ID", ctx);
+                if (!SiteAccessHelper.IsUnrestricted(ctx))
+                    parameters.Add(new SqlParameter("@siteAccessUserId", System.Data.SqlDbType.Int) { Value = AuthHelper.GetUserId(ctx) });
 
                 if (!string.IsNullOrEmpty(search))
                 {

@@ -31,9 +31,16 @@ public class GetNextNumero : IHttpHandler, IRequiresSessionState
             {
                 conn.Open();
                 using (SqlCommand cmd = new SqlCommand(
-                    "SELECT PREFIXE_NUMERO, DERNIER_NUMERO FROM FJOURNAL WHERE ID = @id", conn))
+                    @"SELECT j.PREFIXE_NUMERO, j.DERNIER_NUMERO
+                      FROM FJOURNAL j
+                      WHERE j.ID = @id
+                        AND EXISTS (
+                            SELECT 1 FROM FJOURNAL_SITE js
+                            WHERE js.JOURNAL_ID = j.ID
+                              AND " + SiteAccessHelper.SiteScopeSql("js.SITE_ID", ctx) + ")", conn))
                 {
                     cmd.Parameters.AddWithValue("@id", journalId);
+                    SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
                     using (SqlDataReader r = cmd.ExecuteReader())
                     {
                         if (r.Read())

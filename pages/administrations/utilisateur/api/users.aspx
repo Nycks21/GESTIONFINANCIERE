@@ -95,6 +95,19 @@ protected void Page_Load(object sender, EventArgs e)
 
         // ✅ Filtrage des permissions via catalogue résolu par réflexion
         List<string> permissions = ExtractValidPermissions(data);
+        List<Guid> siteIds;
+        try
+        {
+            siteIds = data.ContainsKey("SITE_IDS")
+                ? SiteAccessHelper.ParseSiteIds(data["SITE_IDS"])
+                : new List<Guid>();
+        }
+        catch (ArgumentException ex)
+        {
+            Response.StatusCode = 400;
+            WriteResponse(false, ex.Message);
+            return;
+        }
 
         int currentUserId = AuthHelper.GetUserId(Context);
 
@@ -137,29 +150,53 @@ protected void Page_Load(object sender, EventArgs e)
             // ============================================================
             string permissionsJson = serializer.Serialize(permissions);
 
-            using (SqlCommand cmd = new SqlCommand(
-                @"INSERT INTO USERS (USERNAME, NOM, PWD, EMAIL, ROLEID, TELEPHONE, ACTIVE, MENU_PERMISSIONS, CREATED_AT, CREATED_BY)
-                  OUTPUT INSERTED.IDUSER
-                  VALUES (@USERNAME, @NOM, @PWD, @EMAIL, @ROLEID, @TELEPHONE, @ACTIVE, @MENU_PERMISSIONS, GETDATE(), @CREATED_BY)", conn))
+            int newUserId;
+            using (SqlTransaction transaction = conn.BeginTransaction())
             {
-                cmd.Parameters.AddWithValue("@USERNAME", username);
-                cmd.Parameters.AddWithValue("@NOM", nom);
-                cmd.Parameters.AddWithValue("@PWD", PasswordHelper.HashPassword(password));
-                cmd.Parameters.AddWithValue("@EMAIL", email);
-                cmd.Parameters.AddWithValue("@ROLEID", roleId);
-                cmd.Parameters.AddWithValue("@TELEPHONE", string.IsNullOrEmpty(telephone) ? (object)DBNull.Value : telephone);
-                cmd.Parameters.AddWithValue("@ACTIVE", active);
-                cmd.Parameters.AddWithValue("@MENU_PERMISSIONS", permissionsJson);
-                cmd.Parameters.AddWithValue("@CREATED_BY", currentUserId);
+                try
+                {
+                    using (SqlCommand cmd = new SqlCommand(
+                        @"INSERT INTO USERS (USERNAME, NOM, PWD, EMAIL, ROLEID, TELEPHONE, ACTIVE, MENU_PERMISSIONS, CREATED_AT, CREATED_BY)
+                          OUTPUT INSERTED.IDUSER
+                          VALUES (@USERNAME, @NOM, @PWD, @EMAIL, @ROLEID, @TELEPHONE, @ACTIVE, @MENU_PERMISSIONS, GETDATE(), @CREATED_BY)",
+                        conn, transaction))
+                    {
+                        cmd.Parameters.AddWithValue("@USERNAME", username);
+                        cmd.Parameters.AddWithValue("@NOM", nom);
+                        cmd.Parameters.AddWithValue("@PWD", PasswordHelper.HashPassword(password));
+                        cmd.Parameters.AddWithValue("@EMAIL", email);
+                        cmd.Parameters.AddWithValue("@ROLEID", roleId);
+                        cmd.Parameters.AddWithValue("@TELEPHONE", string.IsNullOrEmpty(telephone) ? (object)DBNull.Value : telephone);
+                        cmd.Parameters.AddWithValue("@ACTIVE", active);
+                        cmd.Parameters.AddWithValue("@MENU_PERMISSIONS", permissionsJson);
+                        cmd.Parameters.AddWithValue("@CREATED_BY", currentUserId);
+                        newUserId = Convert.ToInt32(cmd.ExecuteScalar());
+                    }
 
-                int newUserId = (int)cmd.ExecuteScalar();
-
-                LogSecurityAction(conn, currentUserId, "USER_CREATE",
-                    "Création de l'utilisateur " + username + " (roleId=" + roleId + ")");
-
-                WriteResponse(true, "Utilisateur ajouté avec succès", newUserId);
+                    SiteAccessHelper.SaveUserSites(conn, transaction, Context, newUserId, siteIds);
+                    transaction.Commit();
+                }
+                catch
+                {
+                    try { transaction.Rollback(); } catch { }
+                    throw;
+                }
             }
+
+            LogSecurityAction(conn, currentUserId, "USER_CREATE",
+                "Création de l'utilisateur " + username + " (roleId=" + roleId + ")");
+            WriteResponse(true, "Utilisateur ajouté avec succès", newUserId);
         }
+    }
+    catch (UnauthorizedAccessException ex)
+    {
+        Response.StatusCode = 403;
+        WriteResponse(false, ex.Message);
+    }
+    catch (ArgumentException ex)
+    {
+        Response.StatusCode = 400;
+        WriteResponse(false, ex.Message);
     }
     catch (SqlException ex)
     {

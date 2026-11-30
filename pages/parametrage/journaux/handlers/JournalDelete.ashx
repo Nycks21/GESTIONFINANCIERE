@@ -38,10 +38,40 @@ public class JournalDelete : IHttpHandler, IRequiresSessionState
             {
                 conn.Open();
 
+                var associatedSites = new List<Guid>();
+                using (var cmdSites = new SqlCommand(
+                    "SELECT SITE_ID FROM FJOURNAL_SITE WHERE JOURNAL_ID = @id", conn))
+                {
+                    cmdSites.Parameters.AddWithValue("@id", id);
+                    using (var reader = cmdSites.ExecuteReader())
+                    {
+                        while (reader.Read())
+                            associatedSites.Add(reader.GetGuid(0));
+                    }
+                }
+                foreach (Guid siteId in associatedSites)
+                {
+                    if (!SiteAccessHelper.CanAccessSite(conn, null, ctx, siteId))
+                    {
+                        ctx.Response.StatusCode = 403;
+                        ctx.Response.Write(serializer.Serialize(new
+                        { success = false, message = "Vous n'êtes pas autorisé à supprimer ce journal." }));
+                        return;
+                    }
+                }
+                if (associatedSites.Count == 0 && !SiteAccessHelper.IsUnrestricted(ctx))
+                {
+                    ctx.Response.StatusCode = 403;
+                    ctx.Response.Write(serializer.Serialize(new
+                    { success = false, message = "Vous n'êtes pas autorisé à supprimer ce journal." }));
+                    return;
+                }
+
                 using (var cmdRef = new SqlCommand(
-                    "SELECT COUNT(*) FROM FECRITURE WHERE JOURNAL_ID = @id", conn))
+                    "SELECT COUNT(*) FROM FECRITURE WHERE JOURNAL_ID = @id AND " + SiteAccessHelper.SiteScopeSql("FECRITURE.SITE_ID", ctx), conn))
                 {
                     cmdRef.Parameters.AddWithValue("@id", id);
+                    SiteAccessHelper.AddSiteScopeParameter(cmdRef, ctx);
                     int cnt = Convert.ToInt32(cmdRef.ExecuteScalar());
                     if (cnt > 0)
                     {

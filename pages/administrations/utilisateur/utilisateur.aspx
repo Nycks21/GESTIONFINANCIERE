@@ -197,6 +197,21 @@
               </div>
             </div>
 
+            <div class="row">
+              <div class="col-md-12">
+                <div class="form-group">
+                  <label style="display:block;margin-bottom:8px;font-weight:600;">Sites autorisés</label>
+                  <p style="font-size:12px;color:#6c757d;margin-bottom:8px;">
+                    Sélectionnez les sites auxquels cet utilisateur pourra accéder.
+                  </p>
+                  <div id="userSiteAccessContainer"
+                    style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;max-height:180px;overflow-y:auto;border:1px solid #dee2e6;border-radius:6px;padding:10px;">
+                    <span style="color:#6c757d;">Chargement des sites...</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <!-- Permissions -->
             <div class="row">
               <div class="col-md-12">

@@ -62,9 +62,10 @@ public class EcritureValider : IHttpHandler, IRequiresSessionState
                         bool isDeleted;
                         using (var cmd = new SqlCommand(
                             @"SELECT STATUT, TOTAL_DEBIT, TOTAL_CREDIT, DELETION_AT
-                              FROM FECRITURE WHERE ID = @id", conn, tx))
+                              FROM FECRITURE WHERE ID = @id AND " + SiteAccessHelper.SiteScopeSql("FECRITURE.SITE_ID", ctx), conn, tx))
                         {
                             cmd.Parameters.AddWithValue("@id", id);
+                            SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
                             using (var r = cmd.ExecuteReader())
                             {
                                 if (!r.Read()) throw new Exception("Écriture introuvable.");
@@ -153,12 +154,14 @@ public class EcritureValider : IHttpHandler, IRequiresSessionState
                                 VALIDATED_AT = CASE WHEN @s = 'VALIDEE' THEN GETDATE() ELSE VALIDATED_AT END,
                                 UPDATED_BY   = @u,
                                 UPDATED_AT   = GETDATE()
-                            WHERE ID = @id", conn, tx))
+                            WHERE ID = @id AND " + SiteAccessHelper.SiteScopeSql("FECRITURE.SITE_ID", ctx), conn, tx))
                         {
                             cmd.Parameters.AddWithValue("@id", id);
                             cmd.Parameters.AddWithValue("@s",  newStatut);
                             cmd.Parameters.AddWithValue("@u",  userId);
-                            cmd.ExecuteNonQuery();
+                            SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
+                            if (cmd.ExecuteNonQuery() != 1)
+                                throw new UnauthorizedAccessException("Vous n'êtes pas autorisé à modifier cette écriture.");
                         }
 
                         // ─────────────────────────────────────────────
@@ -196,6 +199,11 @@ public class EcritureValider : IHttpHandler, IRequiresSessionState
             }
 
             ctx.Response.Write(Json(true, "Statut mis à jour : " + newStatut));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            ctx.Response.StatusCode = 403;
+            ctx.Response.Write(Json(false, ex.Message));
         }
         catch (Exception ex)
         {

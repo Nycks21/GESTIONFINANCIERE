@@ -41,9 +41,12 @@ public class GetMarcheDetail : IHttpHandler, IRequiresSessionState
                            FOURNISSEUR_ID, FOURNISSEUR_NOM, AUXILIAIRE,
                            MONTANT_LOC_HT, MONTANT_LOC_TVA, MONTANT_LOC_TTC,
                            MONTANT_DEV_HT, MONTANT_DEV_TVA, MONTANT_DEV_TTC
-                    FROM FMARCHE WHERE ID = @id AND DELETION_AT IS NULL", conn))
+                    FROM FMARCHE
+                    WHERE ID = @id AND DELETION_AT IS NULL
+                      AND " + SiteAccessHelper.SiteScopeSql("FMARCHE.SITE_ID", ctx), conn))
                 {
                     cmd.Parameters.AddWithValue("@id", id);
+                    SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
                     using (SqlDataReader r = cmd.ExecuteReader())
                     {
                         if (r.Read())

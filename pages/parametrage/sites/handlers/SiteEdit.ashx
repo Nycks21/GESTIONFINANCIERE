@@ -75,6 +75,11 @@ public class SiteEdit : IHttpHandler, IRequiresSessionState
                 {
                     try
                     {
+                        Guid siteGuid;
+                        if (!Guid.TryParse(id, out siteGuid)
+                            || !SiteAccessHelper.CanAccessSite(conn, tx, ctx, siteGuid))
+                            throw new UnauthorizedAccessException("Vous n'êtes pas autorisé à modifier ce site.");
+
                         // 1) Vérifier existence
                         using (var cmdCheck = new SqlCommand(
                             "SELECT COUNT(1) FROM FSITE WHERE ID = @id AND DELETION_AT IS NULL", conn, tx))
@@ -140,6 +145,29 @@ public class SiteEdit : IHttpHandler, IRequiresSessionState
                                 throw new Exception("Site introuvable ou déjà supprimé.");
                         }
 
+                        using (var cmdSync = new SqlCommand(@"
+                            UPDATE j
+                            SET SITE_ASSOCIE = STUFF((
+                                SELECT ', ' + s.CODE
+                                FROM FJOURNAL_SITE js
+                                INNER JOIN FSITE s ON s.ID = js.SITE_ID
+                                WHERE js.JOURNAL_ID = j.ID
+                                  AND s.DELETION_AT IS NULL
+                                ORDER BY s.CODE
+                                FOR XML PATH(''), TYPE
+                            ).value('.', 'NVARCHAR(MAX)'), 1, 2, '')
+                            FROM FJOURNAL j
+                            WHERE EXISTS (
+                                SELECT 1
+                                FROM FJOURNAL_SITE js
+                                WHERE js.JOURNAL_ID = j.ID
+                                  AND js.SITE_ID = @id
+                            )", conn, tx))
+                        {
+                            cmdSync.Parameters.AddWithValue("@id", id);
+                            cmdSync.ExecuteNonQuery();
+                        }
+
                         tx.Commit();
                     }
                     catch
@@ -155,6 +183,12 @@ public class SiteEdit : IHttpHandler, IRequiresSessionState
                 success = true,
                 message = "Site modifié avec succès."
             }));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            ctx.Response.StatusCode = 403;
+            ctx.Response.Write(new JavaScriptSerializer().Serialize(new
+            { success = false, message = ex.Message }));
         }
         catch (Exception ex)
         {

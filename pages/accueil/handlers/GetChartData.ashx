@@ -36,6 +36,7 @@ public class GetChartData : IHttpHandler, IRequiresSessionState
                           FROM FECRITURE E
                          WHERE E.STATUT IN ('VALIDEE','COMPTABILISEE')
                            AND YEAR(E.DATE_COMPTABLE) = YEAR(GETDATE())
+                           AND " + SiteAccessHelper.SiteScopeSql("E.SITE_ID", context) + @"
                          GROUP BY MONTH(E.DATE_COMPTABLE)
                          ORDER BY MOIS;";
                     var mois = new List<int>();
@@ -43,13 +44,16 @@ public class GetChartData : IHttpHandler, IRequiresSessionState
                     var sorties = new List<decimal>();
 
                     using (var cmd = new SqlCommand(sql, cn))
-                    using (var rd = cmd.ExecuteReader())
                     {
-                        while (rd.Read())
+                        SiteAccessHelper.AddSiteScopeParameter(cmd, context);
+                        using (var rd = cmd.ExecuteReader())
                         {
-                            mois.Add(Convert.ToInt32(rd["MOIS"]));
-                            entrees.Add(Convert.ToDecimal(rd["ENTREES"]));
-                            sorties.Add(Convert.ToDecimal(rd["SORTIES"]));
+                            while (rd.Read())
+                            {
+                                mois.Add(Convert.ToInt32(rd["MOIS"]));
+                                entrees.Add(Convert.ToDecimal(rd["ENTREES"]));
+                                sorties.Add(Convert.ToDecimal(rd["SORTIES"]));
+                            }
                         }
                     }
                     data["mois"]    = mois;
@@ -68,18 +72,22 @@ public class GetChartData : IHttpHandler, IRequiresSessionState
                          WHERE E.STATUT IN ('VALIDEE','COMPTABILISEE')
                            AND PE.CODE LIKE '6%'
                            AND MONTH(E.DATE_COMPTABLE) = MONTH(GETDATE())
+                           AND " + SiteAccessHelper.SiteScopeSql("E.SITE_ID", context) + @"
                          GROUP BY PE.LIBELLE
                          ORDER BY MONTANT DESC;";
                     var labels  = new List<string>();
                     var valeurs = new List<decimal>();
 
                     using (var cmd = new SqlCommand(sql, cn))
-                    using (var rd = cmd.ExecuteReader())
                     {
-                        while (rd.Read())
+                        SiteAccessHelper.AddSiteScopeParameter(cmd, context);
+                        using (var rd = cmd.ExecuteReader())
                         {
-                            labels.Add(rd["CATEGORIE"].ToString());
-                            valeurs.Add(Convert.ToDecimal(rd["MONTANT"]));
+                            while (rd.Read())
+                            {
+                                labels.Add(rd["CATEGORIE"].ToString());
+                                valeurs.Add(Convert.ToDecimal(rd["MONTANT"]));
+                            }
                         }
                     }
                     data["labels"]  = labels;

@@ -2427,5 +2427,6 @@
   "section.traitement": "Traitement",
   "saisie.col.sub": "Subvention",
   "menu.liste": "Liste des écritures",
-  "saisie.msg.no_line_selected": "Aucune ligne sélectionnée."
+  "saisie.msg.no_line_selected": "Aucune ligne sélectionnée.",
+  "journaux.type.justification": "Justification"
 }

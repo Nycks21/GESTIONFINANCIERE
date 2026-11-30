@@ -46,41 +46,83 @@ public class GetSaisieLookups : IHttpHandler, IRequiresSessionState
                     SELECT ID, CODE, NOM, EN_COURS
                     FROM FSITE
                     WHERE ACTIVE = 1 AND DELETION_AT IS NULL
+                      AND " + SiteAccessHelper.SiteScopeSql("FSITE.ID", ctx) + @"
                     ORDER BY EN_COURS DESC, CODE", conn))
-                using (SqlDataReader r = cmd.ExecuteReader())
                 {
-                    while (r.Read())
+                    SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
+                    using (SqlDataReader r = cmd.ExecuteReader())
                     {
-                        var d = new Dictionary<string, object>();
-                        d["ID"]       = r["ID"].ToString();
-                        d["CODE"]     = r["CODE"].ToString();
-                        d["NOM"]      = r["NOM"].ToString();
-                        d["EN_COURS"] = Convert.ToBoolean(r["EN_COURS"]);   // ⭐ AJOUT
-                        sites.Add(d);
+                        while (r.Read())
+                        {
+                            var d = new Dictionary<string, object>();
+                            d["ID"]       = r["ID"].ToString();
+                            d["CODE"]     = r["CODE"].ToString();
+                            d["NOM"]      = r["NOM"].ToString();
+                            d["EN_COURS"] = Convert.ToBoolean(r["EN_COURS"]);
+                            sites.Add(d);
+                        }
                     }
                 }
 
                 // ─── Journaux actifs ───
                 using (SqlCommand cmd = new SqlCommand(@"
-                    SELECT ID, CODE, LIBELLE, TYPE_JOURNAL, CATEGORIE_JOURNAL,
-                           COMPTE_BANQUE_ID, PLAN_ORDER
-                    FROM FJOURNAL
-                    WHERE ACTIVE = 1 AND DELETION_AT IS NULL
-                    ORDER BY CODE", conn))
-                using (SqlDataReader r = cmd.ExecuteReader())
-                {
-                    while (r.Read())
+                    SELECT j.ID, j.CODE, j.LIBELLE, j.TYPE_JOURNAL, j.CATEGORIE_JOURNAL,
+                           j.COMPTE_BANQUE_ID, j.PLAN_ORDER
+                    FROM FJOURNAL j
+                    WHERE j.ACTIVE = 1 AND j.DELETION_AT IS NULL
+                      AND EXISTS (
+                          SELECT 1 FROM FJOURNAL_SITE js
+                          WHERE js.JOURNAL_ID = j.ID
+                            AND " + SiteAccessHelper.SiteScopeSql("js.SITE_ID", ctx) + @"
+                      )
+                    ORDER BY j.CODE", conn))
                     {
-                        var d = new Dictionary<string, object>();
-                        d["ID"]                = r["ID"].ToString();
-                        d["CODE"]              = r["CODE"].ToString();
-                        d["LIBELLE"]           = r["LIBELLE"].ToString();
-                        d["TYPE_JOURNAL"]      = r["TYPE_JOURNAL"].ToString();
-                        d["CATEGORIE_JOURNAL"] = Convert.ToInt32(r["CATEGORIE_JOURNAL"]);
-                        d["COMPTE_BANQUE_ID"]  = r["COMPTE_BANQUE_ID"] == DBNull.Value ? null : r["COMPTE_BANQUE_ID"].ToString();
-                        d["PLAN_ORDER"]        = r["PLAN_ORDER"] == DBNull.Value ? (object)null : Convert.ToInt32(r["PLAN_ORDER"]);
-                        journaux.Add(d);
+                        SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
+                        using (SqlDataReader r = cmd.ExecuteReader())
+                        {
+                            while (r.Read())
+                            {
+                                var d = new Dictionary<string, object>();
+                                d["ID"]                = r["ID"].ToString();
+                                d["CODE"]              = r["CODE"].ToString();
+                                d["LIBELLE"]           = r["LIBELLE"].ToString();
+                                d["TYPE_JOURNAL"]      = r["TYPE_JOURNAL"].ToString();
+                                d["CATEGORIE_JOURNAL"] = Convert.ToInt32(r["CATEGORIE_JOURNAL"]);
+                                d["COMPTE_BANQUE_ID"]  = r["COMPTE_BANQUE_ID"] == DBNull.Value ? null : r["COMPTE_BANQUE_ID"].ToString();
+                                d["PLAN_ORDER"]        = r["PLAN_ORDER"] == DBNull.Value ? (object)null : Convert.ToInt32(r["PLAN_ORDER"]);
+                                d["SITE_IDS"]          = new List<string>();
+                                journaux.Add(d);
+                            }
+                        }
                     }
+
+                var journalSites = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                using (SqlCommand cmd = new SqlCommand(@"
+                    SELECT js.JOURNAL_ID, js.SITE_ID
+                    FROM FJOURNAL_SITE js
+                    WHERE " + SiteAccessHelper.SiteScopeSql("js.SITE_ID", ctx), conn))
+                {
+                    SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
+                    using (SqlDataReader r = cmd.ExecuteReader())
+                    {
+                        while (r.Read())
+                        {
+                            string journalId = r["JOURNAL_ID"].ToString();
+                            List<string> ids;
+                            if (!journalSites.TryGetValue(journalId, out ids))
+                            {
+                                ids = new List<string>();
+                                journalSites.Add(journalId, ids);
+                            }
+                            ids.Add(r["SITE_ID"].ToString());
+                        }
+                    }
+                }
+                foreach (var journal in journaux)
+                {
+                    List<string> ids;
+                    if (journalSites.TryGetValue(journal["ID"].ToString(), out ids))
+                        journal["SITE_IDS"] = ids;
                 }
 
                 // ─── Exercices OUVERT ───

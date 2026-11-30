@@ -37,7 +37,9 @@ public class SaveDelletrage : IHttpHandler, IRequiresSessionState
                     {
                         Guid g;
                         if (item != null && Guid.TryParse(item.ToString(), out g))
-                            lineIds.Add(g);
+                        {
+                            if (!lineIds.Contains(g)) lineIds.Add(g);
+                        }
                     }
                 }
             }
@@ -75,11 +77,30 @@ public class SaveDelletrage : IHttpHandler, IRequiresSessionState
                         // ⭐ 1. Récupérer les LETTRAGE_ID impactés
                         //    (nécessaire pour savoir quels entêtes vérifier après suppression)
                         var lettrageIds = new List<Guid>();
+                        using (var cmd = new SqlCommand(@"
+                            SELECT COUNT(DISTINCT l.ID)
+                            FROM FECRITURE_LIGNE l
+                            INNER JOIN FECRITURE e ON e.ID = l.ECRITURE_ID
+                            WHERE l.ID IN (" + inClause + @")
+                              AND " + SiteAccessHelper.SiteScopeSql("e.SITE_ID", ctx), conn, tx))
+                        {
+                            cmd.Parameters.AddRange(CloneParameters(sqlParams));
+                            SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
+                            if (Convert.ToInt32(cmd.ExecuteScalar()) != lineIds.Count)
+                                throw new UnauthorizedAccessException("Vous n'êtes pas autorisé à délettrer une ou plusieurs lignes sélectionnées.");
+                        }
+
                         using (var cmd = new SqlCommand(
-                            "SELECT DISTINCT LETTRAGE_ID FROM FLETTRAGE_LIGNE WHERE ECRITURE_LIGNE_ID IN (" + inClause + ")",
+                            @"SELECT DISTINCT fll.LETTRAGE_ID
+                              FROM FLETTRAGE_LIGNE fll
+                              INNER JOIN FECRITURE_LIGNE l ON l.ID = fll.ECRITURE_LIGNE_ID
+                              INNER JOIN FECRITURE e ON e.ID = l.ECRITURE_ID
+                              WHERE fll.ECRITURE_LIGNE_ID IN (" + inClause + @")
+                                AND " + SiteAccessHelper.SiteScopeSql("e.SITE_ID", ctx),
                             conn, tx))
                         {
                             cmd.Parameters.AddRange(CloneParameters(sqlParams));
+                            SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
                             using (var r = cmd.ExecuteReader())
                             {
                                 while (r.Read())
@@ -155,6 +176,12 @@ public class SaveDelletrage : IHttpHandler, IRequiresSessionState
                 lignesSupprimees = lignesSupprimees,
                 entetesSupprimees = entetesSupprimees
             }));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            ctx.Response.StatusCode = 403;
+            ctx.Response.Write(new JavaScriptSerializer().Serialize(new
+            { success = false, message = ex.Message }));
         }
         catch (SqlException sqlEx)
         {

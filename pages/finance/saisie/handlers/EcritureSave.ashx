@@ -64,6 +64,8 @@ public class EcritureSave : IHttpHandler, IRequiresSessionState
 
             Guid siteGuid = Guid.Empty;
             bool hasSite = !string.IsNullOrEmpty(siteId) && Guid.TryParse(siteId, out siteGuid);
+            if (!hasSite)
+            { ctx.Response.Write("{\"success\":false,\"message\":\"Site requis.\"}"); return; }
 
             DateTime dtComptable;
             if (!DateTime.TryParse(dateCmp, out dtComptable))
@@ -186,6 +188,40 @@ public class EcritureSave : IHttpHandler, IRequiresSessionState
                 {
                     try
                     {
+                        if (!SiteAccessHelper.CanAccessSite(conn, tx, ctx, siteGuid))
+                            throw new UnauthorizedAccessException("Vous n'êtes pas autorisé à utiliser ce site.");
+                        if (!SiteAccessHelper.JournalSupportsSite(conn, tx, new Guid(journalId), siteGuid))
+                            throw new UnauthorizedAccessException("Ce journal n'est pas associé au site sélectionné.");
+                        if (!string.IsNullOrEmpty(marche))
+                        {
+                            using (var cmdMarche = new SqlCommand(@"
+                                SELECT COUNT(1) FROM FMARCHE
+                                WHERE ID = @marcheId AND SITE_ID = @siteId AND DELETION_AT IS NULL", conn, tx))
+                            {
+                                cmdMarche.Parameters.AddWithValue("@marcheId", new Guid(marche));
+                                cmdMarche.Parameters.AddWithValue("@siteId", siteGuid);
+                                if (Convert.ToInt32(cmdMarche.ExecuteScalar()) == 0)
+                                    throw new UnauthorizedAccessException("Le marché sélectionné n'est pas accessible pour ce site.");
+                            }
+                        }
+
+                        if (isEdit)
+                        {
+                            object existingSite;
+                            using (var cmdExisting = new SqlCommand(
+                                "SELECT SITE_ID FROM FECRITURE WITH (UPDLOCK, HOLDLOCK) WHERE ID = @id", conn, tx))
+                            {
+                                cmdExisting.Parameters.AddWithValue("@id", finalId);
+                                existingSite = cmdExisting.ExecuteScalar();
+                            }
+                            Guid existingSiteId;
+                            if (existingSite == null || existingSite == DBNull.Value)
+                                throw new Exception("Écriture introuvable ou sans site.");
+                            if (!Guid.TryParse(existingSite.ToString(), out existingSiteId)
+                                || !SiteAccessHelper.CanAccessSite(conn, tx, ctx, existingSiteId))
+                                throw new UnauthorizedAccessException("Vous n'êtes pas autorisé à modifier cette écriture.");
+                        }
+
                         JournalAccountValidation.ValidatePlan1BankAccounts(
                             conn, tx, journalId, parsedLignes);
 
@@ -451,6 +487,11 @@ public class EcritureSave : IHttpHandler, IRequiresSessionState
                 id = finalId,
                 message = isEdit ? "Écriture modifiée." : "Écriture créée."
             }));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            ctx.Response.StatusCode = 403;
+            ctx.Response.Write(new JavaScriptSerializer().Serialize(new { success = false, message = ex.Message }));
         }
         catch (SqlException sqlEx)
         {

@@ -2419,5 +2419,6 @@
   "section.traitement": "Processing",
   "saisie.col.sub": "Subsidy",
   "menu.liste": "List of Entries",
-  "saisie.msg.no_line_selected": "No line selected."
+  "saisie.msg.no_line_selected": "No line selected.",
+  "journaux.type.justification": "Justification"
 }

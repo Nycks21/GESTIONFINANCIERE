@@ -41,9 +41,10 @@ public class EcritureDelete : IHttpHandler, IRequiresSessionState
                 // Vérif statut : seuls BROUILLON supprimables
                 string statut = null;
                 using (var cmd = new SqlCommand(
-                    "SELECT STATUT FROM FECRITURE WHERE ID = @id", conn))
+                    "SELECT STATUT FROM FECRITURE WHERE ID = @id AND " + SiteAccessHelper.SiteScopeSql("FECRITURE.SITE_ID", ctx), conn))
                 {
                     cmd.Parameters.AddWithValue("@id", id);
+                    SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
                     object s = cmd.ExecuteScalar();
                     if (s == null) { ctx.Response.Write("{\"success\":false,\"message\":\"Écriture introuvable.\"}"); return; }
                     statut = s.ToString();
@@ -72,10 +73,12 @@ public class EcritureDelete : IHttpHandler, IRequiresSessionState
                         }
 
                         using (var cmd2 = new SqlCommand(
-                            "DELETE FROM FECRITURE WHERE ID = @id", conn, tx))
+                            "DELETE FROM FECRITURE WHERE ID = @id AND " + SiteAccessHelper.SiteScopeSql("FECRITURE.SITE_ID", ctx), conn, tx))
                         {
                             cmd2.Parameters.AddWithValue("@id", id);
-                            cmd2.ExecuteNonQuery();
+                            SiteAccessHelper.AddSiteScopeParameter(cmd2, ctx);
+                            if (cmd2.ExecuteNonQuery() != 1)
+                                throw new UnauthorizedAccessException("Vous n'êtes pas autorisé à supprimer cette écriture.");
                         }
 
                         try
@@ -105,6 +108,12 @@ public class EcritureDelete : IHttpHandler, IRequiresSessionState
 
             ctx.Response.Write(serializer.Serialize(new
             { success = true, message = "Écriture supprimée." }));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            ctx.Response.StatusCode = 403;
+            ctx.Response.Write(new JavaScriptSerializer().Serialize(new
+            { success = false, message = ex.Message }));
         }
         catch (Exception ex)
         {

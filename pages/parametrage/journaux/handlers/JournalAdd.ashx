@@ -1,4 +1,4 @@
-<%@ WebHandler Language="C#" Class="JournalAdd" %>
+﻿<%@ WebHandler Language="C#" Class="JournalAdd" %>
 using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
@@ -35,14 +35,16 @@ public class JournalAdd : IHttpHandler, IRequiresSessionState
             int    categorie     = GetInt(data, "categorieJournal", 1);      // 🆕
             string prefixe       = (GetString(data, "prefixeNumero") ?? "").Trim().ToUpperInvariant();
             bool   active        = GetBool(data, "active", true);
-            var    siteIds       = GetGuidList(data, "siteIds");
+            var    siteCodes     = GetStringList(data, "siteCodes");
 
+            if (siteCodes.Count == 0)
+            { ctx.Response.Write("{\"success\":false,\"message\":\"Sélectionnez au moins un site.\"}"); return; }
             if (string.IsNullOrEmpty(code) || code.Length > 20)
             { ctx.Response.Write("{\"success\":false,\"message\":\"Code obligatoire (max 20).\"}"); return; }
             if (string.IsNullOrEmpty(libelle))
             { ctx.Response.Write("{\"success\":false,\"message\":\"Libellé obligatoire.\"}"); return; }
 
-            string[] validTypes = { "ACHATS", "VENTES", "BANQUE", "CAISSE", "OPERATIONS_DIVERSES", "GENERAL" };
+            string[] validTypes = { "ACHATS", "VENTES", "BANQUE", "CAISSE", "OPERATIONS_DIVERSES", "JUSTIFICATION" };
             if (Array.IndexOf(validTypes, type) < 0)
             { ctx.Response.Write("{\"success\":false,\"message\":\"Type de journal invalide.\"}"); return; }
 
@@ -82,30 +84,6 @@ public class JournalAdd : IHttpHandler, IRequiresSessionState
                 planOrder = 0;
             }
 
-            // Validation sites
-            if (siteIds.Count > 0)
-            {
-                string connStr0 = AuthHelper.ConnectionString;
-                using (var cn0 = new SqlConnection(connStr0))
-                {
-                    cn0.Open();
-                    foreach (var sid in siteIds)
-                    {
-                        using (var cmdChk = new SqlCommand(
-                            "SELECT COUNT(1) FROM FSITE WHERE ID = @id AND ACTIVE = 1 AND DELETION_AT IS NULL", cn0))
-                        {
-                            cmdChk.Parameters.AddWithValue("@id", sid);
-                            if (Convert.ToInt32(cmdChk.ExecuteScalar()) == 0)
-                            {
-                                ctx.Response.Write(serializer.Serialize(new
-                                { success = false, message = "Site invalide ou inactif : " + sid }));
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
-
             int userId = AuthHelper.GetUserId(ctx);
             string connStr = AuthHelper.ConnectionString;
             string newId = Guid.NewGuid().ToString();
@@ -125,15 +103,17 @@ public class JournalAdd : IHttpHandler, IRequiresSessionState
                                 throw new Exception("Ce code de journal existe déjà.");
                         }
 
+                        string siteAssociation;
+                        var siteIds = GetSelectedSiteIds(conn, tx, siteCodes, out siteAssociation, ctx);
                         string sqlInsert = @"
                             INSERT INTO FJOURNAL
                                 (ID, CODE, LIBELLE, TYPE_JOURNAL, CATEGORIE_JOURNAL,
-                                 MONNAIE_ID, COMPTE_BANQUE_ID, PLAN_ORDER,
+                                 MONNAIE_ID, COMPTE_BANQUE_ID, PLAN_ORDER, SITE_ASSOCIE,
                                  PREFIXE_NUMERO, DERNIER_NUMERO, ACTIVE,
                                  CREATED_BY, CREATED_AT)
                             VALUES
                                 (@id, @code, @lib, @type, @categorie,
-                                 @monnaie, @cptBanque, @planOrder,
+                                 @monnaie, @cptBanque, @planOrder, @siteAssociation,
                                  @prefixe, 0, @active,
                                  @userId, GETDATE())";
 
@@ -147,6 +127,8 @@ public class JournalAdd : IHttpHandler, IRequiresSessionState
                             cmd.Parameters.AddWithValue("@monnaie", string.IsNullOrEmpty(monnaieId) ? (object)DBNull.Value : monnaieId);
                             cmd.Parameters.AddWithValue("@cptBanque", string.IsNullOrEmpty(cptBanque) ? (object)DBNull.Value : cptBanque);
                             cmd.Parameters.AddWithValue("@planOrder", planOrder > 0 ? (object)planOrder : DBNull.Value);
+                            cmd.Parameters.AddWithValue("@siteAssociation",
+                                string.IsNullOrEmpty(siteAssociation) ? (object)DBNull.Value : siteAssociation);
                             cmd.Parameters.AddWithValue("@prefixe", string.IsNullOrEmpty(prefixe) ? (object)DBNull.Value : prefixe);
                             cmd.Parameters.AddWithValue("@active", active ? 1 : 0);
                             cmd.Parameters.AddWithValue("@userId", userId);
@@ -166,6 +148,17 @@ public class JournalAdd : IHttpHandler, IRequiresSessionState
                             }
                         }
 
+                        using (var cmdSiteAssociation = new SqlCommand(@"
+                            UPDATE FJOURNAL
+                            SET SITE_ASSOCIE = @siteAssociation
+                            WHERE ID = @id", conn, tx))
+                        {
+                            cmdSiteAssociation.Parameters.AddWithValue("@id", newId);
+                            cmdSiteAssociation.Parameters.AddWithValue("@siteAssociation",
+                                string.IsNullOrEmpty(siteAssociation) ? (object)DBNull.Value : siteAssociation);
+                            cmdSiteAssociation.ExecuteNonQuery();
+                        }
+
                         try
                         {
                             string ip = ctx.Request.UserHostAddress ?? "";
@@ -175,7 +168,7 @@ public class JournalAdd : IHttpHandler, IRequiresSessionState
                             {
                                 cmdLog.Parameters.AddWithValue("@uid", userId);
                                 cmdLog.Parameters.AddWithValue("@det",
-                                    code + " - " + libelle + " (" + type + "/CAT" + categorie + ") / sites: " + siteIds.Count);
+                                    code + " - " + libelle + " (" + type + "/CAT" + categorie + ") / sites: " + siteCodes.Count);
                                 cmdLog.Parameters.AddWithValue("@ip", ip);
                                 cmdLog.ExecuteNonQuery();
                             }
@@ -233,25 +226,74 @@ public class JournalAdd : IHttpHandler, IRequiresSessionState
         }
         return def;
     }
-    private List<Guid> GetGuidList(Dictionary<string, object> data, string key)
+    private List<string> GetStringList(Dictionary<string, object> data, string key)
     {
-        var result = new List<Guid>();
+        var result = new List<string>();
         if (!data.ContainsKey(key) || data[key] == null) return result;
-        var arr = data[key] as object[];
-        if (arr == null)
+        object rawValue = data[key];
+        var values = rawValue as System.Collections.IEnumerable;
+        if (values == null || rawValue is string)
         {
-            Guid g;
-            if (Guid.TryParse(data[key].ToString(), out g)) result.Add(g);
+            string value = rawValue.ToString().Trim().ToUpperInvariant();
+            if (!string.IsNullOrEmpty(value)) result.Add(value);
             return result;
         }
-        foreach (var item in arr)
+        foreach (var item in values)
         {
             if (item == null) continue;
-            Guid g;
-            if (Guid.TryParse(item.ToString(), out g) && !result.Contains(g))
-                result.Add(g);
+            string value = item.ToString().Trim().ToUpperInvariant();
+            if (string.IsNullOrEmpty(value))
+                throw new Exception("Code de site invalide.");
+            if (!result.Contains(value)) result.Add(value);
         }
         return result;
+    }
+
+    private List<Guid> GetSelectedSiteIds(SqlConnection conn, SqlTransaction tx, List<string> siteCodes,
+        out string siteAssociation, HttpContext ctx)
+    {
+        siteAssociation = null;
+        var siteIds = new List<Guid>();
+        if (siteCodes.Count == 0) return siteIds;
+
+        var parameters = new List<string>();
+        using (var cmd = new SqlCommand())
+        {
+            cmd.Connection = conn;
+            cmd.Transaction = tx;
+            for (int i = 0; i < siteCodes.Count; i++)
+            {
+                string parameter = "@code" + i;
+                parameters.Add(parameter);
+                cmd.Parameters.AddWithValue(parameter, siteCodes[i]);
+            }
+
+            cmd.CommandText = @"
+                SELECT ID, CODE
+                FROM FSITE
+                WHERE CODE IN (" + string.Join(",", parameters.ToArray()) + @")
+                  AND ACTIVE = 1
+                  AND DELETION_AT IS NULL
+                  AND " + SiteAccessHelper.SiteScopeSql("FSITE.ID", ctx) + @"
+                ORDER BY CODE";
+            SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
+
+            var codes = new List<string>();
+            using (var reader = cmd.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    siteIds.Add(Guid.Parse(reader["ID"].ToString()));
+                    codes.Add(reader["CODE"].ToString());
+                }
+            }
+
+            if (codes.Count != siteCodes.Count)
+                throw new Exception("Un ou plusieurs sites sont invalides ou inactifs.");
+
+            siteAssociation = string.Join(", ", codes.ToArray());
+            return siteIds;
+        }
     }
 
     public bool IsReusable { get { return false; } }

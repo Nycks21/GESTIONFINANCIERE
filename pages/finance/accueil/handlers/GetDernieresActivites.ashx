@@ -29,7 +29,7 @@ public class GetDernieresActivites : IHttpHandler, IRequiresSessionState
             {
                 conn.Open();
 
-                const string sql = @"
+                string sql = @"
                     SELECT TOP 10
                            E.ID,
                            E.NUMERO,
@@ -42,24 +42,28 @@ public class GetDernieresActivites : IHttpHandler, IRequiresSessionState
                       FROM FECRITURE E
                       INNER JOIN FJOURNAL J ON J.ID = E.JOURNAL_ID
                       LEFT  JOIN USERS    U ON U.IDUSER = E.CREATED_BY
+                     WHERE " + SiteAccessHelper.SiteScopeSql("E.SITE_ID", context) + @"
                      ORDER BY E.CREATED_AT DESC";
 
                 using (var cmd = new SqlCommand(sql, conn))
-                using (var r = cmd.ExecuteReader())
                 {
-                    while (r.Read())
+                    SiteAccessHelper.AddSiteScopeParameter(cmd, context);
+                    using (var r = cmd.ExecuteReader())
                     {
-                        list.Add(new Dictionary<string, object>
+                        while (r.Read())
                         {
-                            { "id",         r["ID"].ToString() },
-                            { "numero",     r["NUMERO"].ToString() },
-                            { "libelle",    r["LIBELLE"].ToString() },
-                            { "statut",     r["STATUT"].ToString() },
-                            { "journal",    r["JOURNAL"].ToString() },
-                            { "date",       Convert.ToDateTime(r["DATE_COMPTABLE"]).ToString("yyyy-MM-dd") },
-                            { "createdAt",  Convert.ToDateTime(r["CREATED_AT"]).ToString("o") },
-                            { "user",       r["UTILISATEUR"] == DBNull.Value ? "" : r["UTILISATEUR"].ToString() }
-                        });
+                            list.Add(new Dictionary<string, object>
+                            {
+                                { "id",         r["ID"].ToString() },
+                                { "numero",     r["NUMERO"].ToString() },
+                                { "libelle",    r["LIBELLE"].ToString() },
+                                { "statut",     r["STATUT"].ToString() },
+                                { "journal",    r["JOURNAL"].ToString() },
+                                { "date",       Convert.ToDateTime(r["DATE_COMPTABLE"]).ToString("yyyy-MM-dd") },
+                                { "createdAt",  Convert.ToDateTime(r["CREATED_AT"]).ToString("o") },
+                                { "user",       r["UTILISATEUR"] == DBNull.Value ? "" : r["UTILISATEUR"].ToString() }
+                            });
+                        }
                     }
                 }
             }

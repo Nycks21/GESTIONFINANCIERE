@@ -7,9 +7,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Erreur serveur (500)</title>
 
-    <link rel="stylesheet" href="../_assets/css/adminlte.min.css" />
-    <link rel="stylesheet" href="../_assets/css/fontawesome.min.css" />
-    <link rel="stylesheet" href="../_assets/css/error500.css" />
+    <link rel="stylesheet" href="../_assets/css/adminlte.min.css?v=<%=AuthHelper.Version %>" />
+    <link rel="stylesheet" href="../_assets/css/fontawesome.min.css?v=<%=AuthHelper.Version %>" />
+    <link rel="stylesheet" href="../_assets/css/all.min.css?v=<%=AuthHelper.Version %>" />
+    <link rel="stylesheet" href="../_assets/css/global.css?v=<%=AuthHelper.Version %>" />
+    <link rel="stylesheet" href="../_assets/css/error500.css?v=<%=AuthHelper.Version %>" />
 </head>
 <body class="ep-body">
     <form id="form1" runat="server" class="ep-form">
@@ -22,7 +24,7 @@
                     <path d="M24 4 42 13.5 24 23 6 13.5z" fill="#60a5fa"/>
                     <path d="M24 23v21L6 34.5v-21z" fill="#1d4ed8"/>
                 </svg>
-                <span>MonApp<span class="ep-brand-accent">Ecole</span></span>
+                <span>Gestion<span class="ep-brand-accent">Financière</span></span>
             </asp:HyperLink>
 
             <asp:HyperLink ID="lnkHome" runat="server" NavigateUrl="~/auth/Login.aspx" CssClass="ep-home-link">

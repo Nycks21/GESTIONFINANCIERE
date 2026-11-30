@@ -33,9 +33,12 @@ public class GetSiteStats : IHttpHandler, IRequiresSessionState
                         COUNT(*) AS Total,
                         SUM(CASE WHEN ACTIVE = 1 THEN 1 ELSE 0 END) AS Actives,
                         SUM(CASE WHEN ACTIVE = 0 THEN 1 ELSE 0 END) AS Inactives
-                    FROM FSITE
-                    WHERE DELETION_AT IS NULL";
+                    FROM FSITE s
+                    WHERE s.DELETION_AT IS NULL
+                      AND " + SiteAccessHelper.SiteScopeSql("s.ID", ctx);
                 using (SqlCommand cmd = new SqlCommand(sql, conn))
+                {
+                SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
                 using (SqlDataReader reader = cmd.ExecuteReader())
                 {
                     if (reader.Read())
@@ -44,6 +47,7 @@ public class GetSiteStats : IHttpHandler, IRequiresSessionState
                         actives = Convert.ToInt32(reader["Actives"]);
                         inactives = Convert.ToInt32(reader["Inactives"]);
                     }
+                }
                 }
             }
 

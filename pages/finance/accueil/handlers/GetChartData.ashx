@@ -32,13 +32,14 @@ public class GetChartData : IHttpHandler, IRequiresSessionState
 
                 if (type == "evolution")
                 {
-                    const string sql = @"
+                    string sql = @"
                         SELECT MONTH(DATE_COMPTABLE) AS M,
                                ISNULL(SUM(TOTAL_DEBIT),0)  AS E,
                                ISNULL(SUM(TOTAL_CREDIT),0) AS S
-                          FROM FECRITURE
-                         WHERE STATUT IN ('VALIDEE','COMPTABILISEE')
-                           AND YEAR(DATE_COMPTABLE) = YEAR(GETDATE())
+                          FROM FECRITURE E
+                         WHERE E.STATUT IN ('VALIDEE','COMPTABILISEE')
+                           AND YEAR(E.DATE_COMPTABLE) = YEAR(GETDATE())
+                           AND " + SiteAccessHelper.SiteScopeSql("E.SITE_ID", context) + @"
                          GROUP BY MONTH(DATE_COMPTABLE)
                          ORDER BY M";
 
@@ -46,15 +47,18 @@ public class GetChartData : IHttpHandler, IRequiresSessionState
                     var sorties = new decimal[12];
 
                     using (var cmd = new SqlCommand(sql, conn))
-                    using (var r = cmd.ExecuteReader())
                     {
-                        while (r.Read())
+                        SiteAccessHelper.AddSiteScopeParameter(cmd, context);
+                        using (var r = cmd.ExecuteReader())
                         {
-                            int m = Convert.ToInt32(r["M"]) - 1;
-                            if (m >= 0 && m < 12)
+                            while (r.Read())
                             {
-                                entrees[m] = Convert.ToDecimal(r["E"]);
-                                sorties[m] = Convert.ToDecimal(r["S"]);
+                                int m = Convert.ToInt32(r["M"]) - 1;
+                                if (m >= 0 && m < 12)
+                                {
+                                    entrees[m] = Convert.ToDecimal(r["E"]);
+                                    sorties[m] = Convert.ToDecimal(r["S"]);
+                                }
                             }
                         }
                     }
@@ -65,7 +69,7 @@ public class GetChartData : IHttpHandler, IRequiresSessionState
                 }
                 else if (type == "repartition")
                 {
-                    const string sql = @"
+                    string sql = @"
                         SELECT ISNULL(PE.LIBELLE,'Non classé') AS LIB,
                                ISNULL(SUM(L.DEBIT),0)          AS MONTANT
                           FROM FECRITURE_LIGNE L
@@ -75,6 +79,7 @@ public class GetChartData : IHttpHandler, IRequiresSessionState
                            AND PE.CODE LIKE '6%'
                            AND MONTH(E.DATE_COMPTABLE) = MONTH(GETDATE())
                            AND YEAR(E.DATE_COMPTABLE)  = YEAR(GETDATE())
+                           AND " + SiteAccessHelper.SiteScopeSql("E.SITE_ID", context) + @"
                          GROUP BY PE.LIBELLE
                          HAVING SUM(L.DEBIT) > 0
                          ORDER BY MONTANT DESC";
@@ -83,14 +88,17 @@ public class GetChartData : IHttpHandler, IRequiresSessionState
                     var valeurs = new List<decimal>();
 
                     using (var cmd = new SqlCommand(sql, conn))
-                    using (var r = cmd.ExecuteReader())
                     {
-                        int i = 0;
-                        while (r.Read() && i < 6)
+                        SiteAccessHelper.AddSiteScopeParameter(cmd, context);
+                        using (var r = cmd.ExecuteReader())
                         {
-                            labels.Add(r["LIB"].ToString());
-                            valeurs.Add(Convert.ToDecimal(r["MONTANT"]));
-                            i++;
+                            int i = 0;
+                            while (r.Read() && i < 6)
+                            {
+                                labels.Add(r["LIB"].ToString());
+                                valeurs.Add(Convert.ToDecimal(r["MONTANT"]));
+                                i++;
+                            }
                         }
                     }
 

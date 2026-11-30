@@ -51,6 +51,16 @@ $(document).ready(function () {
         if (!AppState.editingId) loadNextNumero();
     });
 
+    $(document).on('change', '#ecrSite', function () {
+        var previousJournalId = _getVal('ecrJournal');
+        filterJournalOptionsForSite();
+        if (previousJournalId && !_getVal('ecrJournal')) {
+            _setVal('ecrNumero', '');
+            _refreshCategorieBadgeSafe();
+            if (!AppState.editingId) loadNextNumero();
+        }
+    });
+
     // ============================================================
     // 4) ENTÊTE — Exercice → recharge les périodes
     // ============================================================

@@ -29,7 +29,8 @@
 
             // 1) Priorité : data-permission ou data-perm
             var perm = cb.getAttribute('data-permission')
-                    || cb.getAttribute('data-perm');
+                    || cb.getAttribute('data-perm')
+                    || cb.value;
 
             // 2) Sinon : déduire depuis l'ID
             if (!perm && /^perm|^chk[_-]|^cb[_-]|^permission[_-]/i.test(cb.id)) {

@@ -112,7 +112,7 @@
                             <option value="BANQUE" data-i18n="journaux.type.banque"></option>
                             <option value="CAISSE" data-i18n="journaux.type.caisse"></option>
                             <option value="OPERATIONS_DIVERSES" data-i18n="journaux.type.operations_diverses"></option>
-                            <option value="GENERAL" data-i18n="journaux.type.general"></option>
+                            <option value="JUSTIFICATION" data-i18n="journaux.type.justification"></option>
                         </select>
 
                         <!-- 🆕 Filtre catégorie -->
@@ -159,7 +159,7 @@
                                             <span data-i18n="journaux.col.type"></span> <i class="fas fa-sort ml-1"></i>
                                         </th>
                                         <!-- 🆕 Colonne catégorie -->
-                                        <th onclick="sortData('CATEGORIE_JOURNAL')" style="cursor:pointer; width:140px; text-align:center;">
+                                        <th onclick="sortData('CATEGORIE_JOURNAL')" style="cursor:pointer; width:200px; text-align:center;">
                                             <span data-i18n="journaux.col.categorie"></span> <i class="fas fa-sort ml-1"></i>
                                         </th>
                                         <th style="width:140px; text-align:left;" data-i18n="journaux.col.sites"></th>
@@ -232,7 +232,7 @@
                         <option value="BANQUE" data-i18n="journaux.type.banque"></option>
                         <option value="CAISSE" data-i18n="journaux.type.caisse"></option>
                         <option value="OPERATIONS_DIVERSES" data-i18n="journaux.type.operations_diverses"></option>
-                        <option value="GENERAL" data-i18n="journaux.type.general"></option>
+                        <option value="JUSTIFICATION" data-i18n="journaux.type.justification"></option>
                     </select>
                     <small class="field-error" id="err-journalType"></small>
                 </div>
@@ -361,7 +361,7 @@
     <script src="js/utils.js?v=<%=AuthHelper.Version %>"></script>
     <script src="js/ui.js?v=<%=AuthHelper.Version %>"></script>
     <script src="js/loaders.js?v=<%=AuthHelper.Version %>"></script>
-    <script src="js/crud.js?v=<%=AuthHelper.Version %>"></script>
+    <script src="js/crud.js?v=<%=AuthHelper.Version %>-site-codes"></script>
     <script src="js/export.js?v=<%=AuthHelper.Version %>"></script>
     <script src="js/init.js?v=<%=AuthHelper.Version %>"></script>
     <div id="toastContainer"></div>

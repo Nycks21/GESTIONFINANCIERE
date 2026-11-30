@@ -155,6 +155,34 @@ async function loadMarchesLookup() {
     }
 }
 
+function filterJournalOptionsForSite() {
+    var select = document.getElementById('ecrJournal');
+    if (!select) return;
+
+    var selectedId = select.value;
+    var siteSelect = document.getElementById('ecrSite');
+    var siteId = siteSelect ? siteSelect.value : '';
+    select.innerHTML = '<option value="">—</option>';
+    (AppState.journaux || []).forEach(function (journal) {
+        var siteIds = journal.SITE_IDS || [];
+        if (!siteId || siteIds.indexOf(siteId) === -1) return;
+
+        var option = document.createElement('option');
+        option.value = journal.ID;
+        option.textContent = journal.CODE + ' — ' + journal.LIBELLE;
+        option.setAttribute('data-categorie', journal.CATEGORIE_JOURNAL);
+        select.appendChild(option);
+    });
+
+    if (selectedId && Array.prototype.some.call(select.options, function (option) {
+        return option.value === selectedId;
+    })) {
+        select.value = selectedId;
+    } else {
+        select.value = '';
+    }
+}
+
 // ============================================================
 // PEUPLEMENT DES SELECTS D'ENTÊTE
 // ============================================================
@@ -173,24 +201,11 @@ function populateHeaderSelects() {
             s.appendChild(o);
         });
 
-        // ⭐ Pré-sélection du site par défaut (EN_COURS prioritaire)
         applyDefaultSiteToSelect();
     }
 
-    // ─── Journaux (edit panel) ───
     var j = document.getElementById('ecrJournal');
-    if (j) {
-        j.innerHTML = '<option value="">—</option>';
-        AppState.journaux.forEach(function (x) {
-            var o = document.createElement('option');
-            o.value = x.ID;
-            o.textContent = x.CODE + ' — ' + x.LIBELLE;
-            // ⭐ attr utilisé par _resolveCategorieJournal() si AppState.journaux
-            //    n'expose pas CATEGORIE_JOURNAL (fallback DOM)
-            o.setAttribute('data-categorie', x.CATEGORIE_JOURNAL);
-            j.appendChild(o);
-        });
-    }
+    if (j) filterJournalOptionsForSite();
 
     // ─── Journal filter (LIST) — SKIP si Vue gère ───
     if (!window._VueSaisieList) {

@@ -39,9 +39,11 @@ public class GetSites : IHttpHandler, IRequiresSessionState
             {
                 conn.Open();
 
-                string countSql = "SELECT COUNT(*) FROM FSITE WHERE DELETION_AT IS NULL";
-                string whereClause = "";
+                string countSql = "SELECT COUNT(*) FROM FSITE s WHERE s.DELETION_AT IS NULL";
+                string whereClause = " AND " + SiteAccessHelper.SiteScopeSql("s.ID", ctx);
                 List<SqlParameter> parameters = new List<SqlParameter>();
+                if (!SiteAccessHelper.IsUnrestricted(ctx))
+                    parameters.Add(new SqlParameter("@siteAccessUserId", System.Data.SqlDbType.Int) { Value = AuthHelper.GetUserId(ctx) });
 
                 if (!string.IsNullOrEmpty(search))
                 {
@@ -66,9 +68,9 @@ public class GetSites : IHttpHandler, IRequiresSessionState
 
                 string orderBy = "ORDER BY " + SqlSafeSort(sortField) + " " + (sortOrder.ToUpper() == "DESC" ? "DESC" : "ASC");
                 string selectSql = @"
-                    SELECT ID, CODE, NOM, DESCRIPTION, EN_COURS, ACTIVE, CREATED_AT
-                    FROM FSITE
-                    WHERE DELETION_AT IS NULL" + whereClause + @"
+                    SELECT s.ID, s.CODE, s.NOM, s.DESCRIPTION, s.EN_COURS, s.ACTIVE, s.CREATED_AT
+                    FROM FSITE s
+                    WHERE s.DELETION_AT IS NULL" + whereClause + @"
                     " + orderBy + @"
                     OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY";
 

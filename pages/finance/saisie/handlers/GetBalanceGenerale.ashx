@@ -121,6 +121,9 @@ public class GetBalanceGenerale : IHttpHandler, IRequiresSessionState
                 parameters.Add(new SqlParameter("@planOrder",  SqlDbType.TinyInt)          { Value = (byte)planOrder });
 
                 string whereExtra = "";
+                whereExtra += " AND " + SiteAccessHelper.SiteScopeSql("e.SITE_ID", ctx);
+                if (!SiteAccessHelper.IsUnrestricted(ctx))
+                    parameters.Add(new SqlParameter("@siteAccessUserId", SqlDbType.Int) { Value = AuthHelper.GetUserId(ctx) });
                 Guid g;
 
                 if (!string.IsNullOrEmpty(siteId) && Guid.TryParse(siteId, out g))

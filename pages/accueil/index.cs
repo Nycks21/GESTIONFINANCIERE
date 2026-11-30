@@ -64,51 +64,60 @@ public partial class index : Page
             DateTime finPrev    = debutCur.AddDays(-1);
 
             // ── SOLDE ACTUEL (classe 5) ──
-            const string sqlSolde = @"
+            string sqlSolde = @"
                 SELECT ISNULL(SUM(L.DEBIT - L.CREDIT), 0)
                   FROM FECRITURE_LIGNE L
                   INNER JOIN FECRITURE      E  ON E.ID  = L.ECRITURE_ID
                   INNER JOIN FPLAN_ELEMENT PE  ON PE.ID = L.COMPTE_ID
                  WHERE E.STATUT IN ('VALIDEE','COMPTABILISEE')
-                   AND PE.CODE LIKE '5%'";
+                   AND PE.CODE LIKE '5%'
+                   AND " + SiteAccessHelper.SiteScopeSql("E.SITE_ID", Context);
             decimal soldeActuel = 0m;
             using (var cmd = new SqlCommand(sqlSolde, conn))
+            {
+                SiteAccessHelper.AddSiteScopeParameter(cmd, Context);
                 soldeActuel = Convert.ToDecimal(cmd.ExecuteScalar());
+            }
             result["soldeActuel"] = soldeActuel;
 
             // ── ÉCRITURES DU MOIS ──
-            const string sqlEcrM = @"
-                SELECT COUNT(*) FROM FECRITURE
-                 WHERE STATUT IN ('VALIDEE','COMPTABILISEE')
-                   AND DATE_COMPTABLE BETWEEN @d1 AND @d2";
+            string sqlEcrM = @"
+                SELECT COUNT(*) FROM FECRITURE E
+                 WHERE E.STATUT IN ('VALIDEE','COMPTABILISEE')
+                   AND E.DATE_COMPTABLE BETWEEN @d1 AND @d2
+                   AND " + SiteAccessHelper.SiteScopeSql("E.SITE_ID", Context);
             int ecrCur = 0, ecrPrev = 0;
             using (var cmd = new SqlCommand(sqlEcrM, conn))
             {
                 cmd.Parameters.AddWithValue("@d1", debutCur);
                 cmd.Parameters.AddWithValue("@d2", finCur);
+                SiteAccessHelper.AddSiteScopeParameter(cmd, Context);
                 ecrCur = Convert.ToInt32(cmd.ExecuteScalar());
             }
             using (var cmd = new SqlCommand(sqlEcrM, conn))
             {
                 cmd.Parameters.AddWithValue("@d1", debutPrev);
                 cmd.Parameters.AddWithValue("@d2", finPrev);
+                SiteAccessHelper.AddSiteScopeParameter(cmd, Context);
                 ecrPrev = Convert.ToInt32(cmd.ExecuteScalar());
             }
             result["ecrituresMois"] = ecrCur;
             result["ecrituresVar"]  = Pct(ecrCur, ecrPrev);
 
             // ── ENTRÉES (TOTAL_DEBIT) mois courant & précédent ──
-            const string sqlMvt = @"
+            string sqlMvt = @"
                 SELECT ISNULL(SUM(TOTAL_DEBIT),0)  AS E,
                        ISNULL(SUM(TOTAL_CREDIT),0) AS S
-                  FROM FECRITURE
-                 WHERE STATUT IN ('VALIDEE','COMPTABILISEE')
-                   AND DATE_COMPTABLE BETWEEN @d1 AND @d2";
+                  FROM FECRITURE E
+                 WHERE E.STATUT IN ('VALIDEE','COMPTABILISEE')
+                   AND E.DATE_COMPTABLE BETWEEN @d1 AND @d2
+                   AND " + SiteAccessHelper.SiteScopeSql("E.SITE_ID", Context);
             decimal entCur = 0m, sortCur = 0m, entPrev = 0m, sortPrev = 0m;
             using (var cmd = new SqlCommand(sqlMvt, conn))
             {
                 cmd.Parameters.AddWithValue("@d1", debutCur);
                 cmd.Parameters.AddWithValue("@d2", finCur);
+                SiteAccessHelper.AddSiteScopeParameter(cmd, Context);
                 using (var r = cmd.ExecuteReader())
                 {
                     if (r.Read())
@@ -123,6 +132,7 @@ public partial class index : Page
             {
                 cmd.Parameters.AddWithValue("@d1", debutPrev);
                 cmd.Parameters.AddWithValue("@d2", finPrev);
+                SiteAccessHelper.AddSiteScopeParameter(cmd, Context);
                 using (var r = cmd.ExecuteReader())
                 {
                     if (r.Read())
@@ -155,15 +165,18 @@ public partial class index : Page
         using (var conn = new SqlConnection(AuthHelper.ConnectionString))
         {
             conn.Open();
-            const string sql = @"
-                SELECT MONTH(DATE_COMPTABLE) AS M,
+            string sql = @"
+                SELECT MONTH(E.DATE_COMPTABLE) AS M,
                        ISNULL(SUM(TOTAL_DEBIT),0)  AS E,
                        ISNULL(SUM(TOTAL_CREDIT),0) AS S
-                  FROM FECRITURE
-                 WHERE STATUT IN ('VALIDEE','COMPTABILISEE')
-                   AND YEAR(DATE_COMPTABLE) = YEAR(GETDATE())
-                 GROUP BY MONTH(DATE_COMPTABLE)";
+                  FROM FECRITURE E
+                 WHERE E.STATUT IN ('VALIDEE','COMPTABILISEE')
+                   AND YEAR(E.DATE_COMPTABLE) = YEAR(GETDATE())
+                   AND " + SiteAccessHelper.SiteScopeSql("E.SITE_ID", Context) + @"
+                 GROUP BY MONTH(E.DATE_COMPTABLE)";
             using (var cmd = new SqlCommand(sql, conn))
+            {
+            SiteAccessHelper.AddSiteScopeParameter(cmd, Context);
             using (var r = cmd.ExecuteReader())
             {
                 while (r.Read())
@@ -174,6 +187,7 @@ public partial class index : Page
                         entrees[m] = Convert.ToDecimal(r["E"]);
                         sorties[m] = Convert.ToDecimal(r["S"]);
                     }
+                }
                 }
             }
         }
@@ -194,7 +208,7 @@ public partial class index : Page
         using (var conn = new SqlConnection(AuthHelper.ConnectionString))
         {
             conn.Open();
-            const string sql = @"
+            string sql = @"
                 SELECT ISNULL(PE.LIBELLE,'Non classé') AS LIB,
                        ISNULL(SUM(L.DEBIT),0)          AS MONTANT
                   FROM FECRITURE_LIGNE L
@@ -204,10 +218,13 @@ public partial class index : Page
                    AND PE.CODE LIKE '6%'
                    AND MONTH(E.DATE_COMPTABLE) = MONTH(GETDATE())
                    AND YEAR(E.DATE_COMPTABLE)  = YEAR(GETDATE())
+                   AND " + SiteAccessHelper.SiteScopeSql("E.SITE_ID", Context) + @"
                  GROUP BY PE.LIBELLE
                  HAVING SUM(L.DEBIT) > 0
                  ORDER BY MONTANT DESC";
             using (var cmd = new SqlCommand(sql, conn))
+            {
+            SiteAccessHelper.AddSiteScopeParameter(cmd, Context);
             using (var r = cmd.ExecuteReader())
             {
                 int i = 0;
@@ -217,6 +234,7 @@ public partial class index : Page
                     valeurs.Add(Convert.ToDecimal(r["MONTANT"]));
                     i++;
                 }
+            }
             }
         }
         Response.Write(new JavaScriptSerializer().Serialize(new
@@ -236,7 +254,7 @@ public partial class index : Page
             conn.Open();
 
             // ---- Écritures comptables ----
-            const string sqlE = @"
+            string sqlE = @"
                 SELECT TOP 5 'ECRITURE' AS TYPE,
                        E.LIBELLE       AS TITRE,
                        E.NUMERO        AS REF,
@@ -245,23 +263,15 @@ public partial class index : Page
                        J.LIBELLE       AS CTX
                   FROM FECRITURE E
                   INNER JOIN FJOURNAL J ON J.ID = E.JOURNAL_ID
-                 WHERE E.DELETION_BY IS NULL OR E.DELETION_BY IS NULL
+                 WHERE " + SiteAccessHelper.SiteScopeSql("E.SITE_ID", Context) + @"
                  ORDER BY E.CREATED_AT DESC";
-            // NB : FECRITURE n'a pas de DELETION_AT, on se contente de ORDER BY
-            const string sqlE2 = @"
-                SELECT TOP 5 'ECRITURE' AS TYPE,
-                       E.LIBELLE       AS TITRE,
-                       E.NUMERO        AS REF,
-                       E.STATUT        AS STATUT,
-                       E.CREATED_AT    AS DT,
-                       J.LIBELLE       AS CTX
-                  FROM FECRITURE E
-                  INNER JOIN FJOURNAL J ON J.ID = E.JOURNAL_ID
-                 ORDER BY E.CREATED_AT DESC";
-            using (var cmd = new SqlCommand(sqlE2, conn))
-            using (var r = cmd.ExecuteReader())
+            using (var cmd = new SqlCommand(sqlE, conn))
             {
-                while (r.Read()) list.Add(Row(r));
+                SiteAccessHelper.AddSiteScopeParameter(cmd, Context);
+                using (var r = cmd.ExecuteReader())
+                {
+                    while (r.Read()) list.Add(Row(r));
+                }
             }
 
             // ---- Entrées de stock ----

@@ -54,6 +54,9 @@ public class GetEcritures : IHttpHandler, IRequiresSessionState
 
             string whereClause = " WHERE e.STATUT <> 'ANNULEE'";
             var parameters = new List<SqlParameter>();
+            whereClause += " AND " + SiteAccessHelper.SiteScopeSql("e.SITE_ID", ctx);
+            if (!SiteAccessHelper.IsUnrestricted(ctx))
+                parameters.Add(new SqlParameter("@siteAccessUserId", SqlDbType.Int) { Value = AuthHelper.GetUserId(ctx) });
 
             Guid jGuid = Guid.Empty, exGuid = Guid.Empty, siteGuid = Guid.Empty;
             DateTime dd = DateTime.MinValue, df = DateTime.MinValue;

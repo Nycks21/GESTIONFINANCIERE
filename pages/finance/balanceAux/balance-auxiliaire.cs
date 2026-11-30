@@ -13,6 +13,14 @@ public partial class balanceAuxi : Page
             return;
         }
 
+        // 2) Contrôle de permission fine (signature à un seul argument)
+        if (!AuthHelper.HasPermission("saisie"))
+        {
+            Response.Redirect("~/pages/error/Error500.aspx", false);
+            Context.ApplicationInstance.CompleteRequest();
+            return;
+        }
+
         // ─── Vérifier la permission "saisie" ───
         try
         {

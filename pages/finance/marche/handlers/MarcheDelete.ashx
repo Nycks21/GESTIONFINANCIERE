@@ -45,13 +45,15 @@ public class MarcheDelete : IHttpHandler, IRequiresSessionState
                         using (var cmd = new SqlCommand(@"
                             UPDATE FMARCHE
                             SET DELETION_AT = GETDATE(), DELETION_BY = @u
-                            WHERE ID = @id AND DELETION_AT IS NULL", conn, tx))
+                            WHERE ID = @id AND DELETION_AT IS NULL
+                              AND " + SiteAccessHelper.SiteScopeSql("FMARCHE.SITE_ID", ctx), conn, tx))
                         {
                             cmd.Parameters.AddWithValue("@id", id);
                             cmd.Parameters.AddWithValue("@u", userId);
+                            SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
                             int rows = cmd.ExecuteNonQuery();
                             if (rows == 0)
-                                throw new Exception("Marché introuvable ou déjà supprimé.");
+                                throw new UnauthorizedAccessException("Marché introuvable ou accès non autorisé.");
                         }
 
                         // Soft delete lignes
@@ -76,6 +78,18 @@ public class MarcheDelete : IHttpHandler, IRequiresSessionState
             }
 
             ctx.Response.Write(serializer.Serialize(new { success = true, message = "Marché supprimé." }));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            ctx.Response.StatusCode = 403;
+            ctx.Response.Write(new JavaScriptSerializer().Serialize(new
+            { success = false, message = ex.Message }));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            ctx.Response.StatusCode = 403;
+            ctx.Response.Write(new JavaScriptSerializer().Serialize(new
+            { success = false, message = ex.Message }));
         }
         catch (Exception ex)
         {

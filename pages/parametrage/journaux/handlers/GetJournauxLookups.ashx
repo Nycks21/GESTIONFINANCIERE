@@ -34,9 +34,12 @@ public class GetJournauxLookups : IHttpHandler, IRequiresSessionState
 
                 // Sites actifs
                 using (SqlCommand cmd = new SqlCommand(@"
-                    SELECT ID, CODE, NOM FROM FSITE
-                    WHERE ACTIVE = 1 AND DELETION_AT IS NULL
-                    ORDER BY CODE", conn))
+                    SELECT s.ID, s.CODE, s.NOM FROM FSITE s
+                    WHERE s.ACTIVE = 1 AND s.DELETION_AT IS NULL
+                      AND " + SiteAccessHelper.SiteScopeSql("s.ID", ctx) + @"
+                    ORDER BY s.CODE", conn))
+                {
+                SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
                 using (SqlDataReader r = cmd.ExecuteReader())
                 {
                     while (r.Read())
@@ -47,6 +50,7 @@ public class GetJournauxLookups : IHttpHandler, IRequiresSessionState
                         d["NOM"]  = r["NOM"].ToString();
                         sites.Add(d);
                     }
+                }
                 }
 
                 // Monnaies actives

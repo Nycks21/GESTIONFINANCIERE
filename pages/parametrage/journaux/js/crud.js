@@ -94,6 +94,15 @@ function getSelectedSiteIds() {
     return ids;
 }
 
+function getSelectedSiteCodes() {
+    var selectedIds = getSelectedSiteIds();
+    return (AppState.sites || []).filter(function (site) {
+        return selectedIds.indexOf(site.ID) !== -1;
+    }).map(function (site) {
+        return site.CODE;
+    });
+}
+
 function selectAllSites(select) {
     document.querySelectorAll('#sitesList .site-checkbox').forEach(function (cb) {
         cb.checked = select;
@@ -196,6 +205,7 @@ async function saveJournal(e) {
     var categorie = getSelectedCategorie();
 
     var siteIds = getSelectedSiteIds();
+    var siteCodes = getSelectedSiteCodes();
 
     // Plan uniquement si Trésorerie
     var planOrder = (categorie === 2) ? getSelectedPlanOrderFromCompte() : 0;
@@ -206,7 +216,7 @@ async function saveJournal(e) {
         libelle:           (document.getElementById('journalLibelle').value || '').trim(),
         typeJournal:       type,
         categorieJournal:  categorie,                          // 🆕
-        siteIds:           siteIds,
+        siteCodes:         siteCodes,
         monnaieId:         document.getElementById('journalMonnaie').value || null,
         compteBanqueId:    (categorie === 2)
                                 ? (document.getElementById('journalCompteBanque').value || null)

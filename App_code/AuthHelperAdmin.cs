@@ -35,7 +35,7 @@ public static class AuthHelperAdmin
         new AuthHelper.MenuItem {
             Code    = "changepwd",
             Text    = "menu.changepwd",
-            Url     = "/pages/administrations/utilisateur/changepwd.aspx",
+            Url     = "/pages/administrations/reset/resetpwd.aspx",
             Icon    = "fas fa-key",
             Section = "section.administration",
             Order   = 2

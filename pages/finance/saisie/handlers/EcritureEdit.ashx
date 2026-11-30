@@ -57,6 +57,8 @@ public class EcritureEdit : IHttpHandler, IRequiresSessionState
             { ctx.Response.Write("{\"success\":false,\"message\":\"Devise requise.\"}"); return; }
             if (coursDevise <= 0)
             { ctx.Response.Write("{\"success\":false,\"message\":\"Cours de devise invalide.\"}"); return; }
+            if (!string.IsNullOrEmpty(marche) && !Guid.TryParse(marche, out tmp))
+            { ctx.Response.Write("{\"success\":false,\"message\":\"Identifiant marché invalide.\"}"); return; }
             if (string.IsNullOrEmpty(numero))
             { ctx.Response.Write("{\"success\":false,\"message\":\"Numéro obligatoire.\"}"); return; }
             if (string.IsNullOrEmpty(libelle))
@@ -64,6 +66,8 @@ public class EcritureEdit : IHttpHandler, IRequiresSessionState
 
             Guid siteGuid = Guid.Empty;
             bool hasSite = !string.IsNullOrEmpty(siteId) && Guid.TryParse(siteId, out siteGuid);
+            if (!hasSite)
+            { ctx.Response.Write("{\"success\":false,\"message\":\"Site requis.\"}"); return; }
 
             DateTime dtComptable;
             if (!DateTime.TryParse(dateCmp, out dtComptable))
@@ -184,6 +188,37 @@ public class EcritureEdit : IHttpHandler, IRequiresSessionState
                 {
                     try
                     {
+                        if (!SiteAccessHelper.CanAccessSite(conn, tx, ctx, siteGuid))
+                            throw new UnauthorizedAccessException("Vous n'êtes pas autorisé à utiliser ce site.");
+                        if (!SiteAccessHelper.JournalSupportsSite(conn, tx, new Guid(journalId), siteGuid))
+                            throw new UnauthorizedAccessException("Ce journal n'est pas associé au site sélectionné.");
+                        if (!string.IsNullOrEmpty(marche))
+                        {
+                            using (var cmdMarche = new SqlCommand(@"
+                                SELECT COUNT(1) FROM FMARCHE
+                                WHERE ID = @marcheId AND SITE_ID = @siteId AND DELETION_AT IS NULL", conn, tx))
+                            {
+                                cmdMarche.Parameters.AddWithValue("@marcheId", new Guid(marche));
+                                cmdMarche.Parameters.AddWithValue("@siteId", siteGuid);
+                                if (Convert.ToInt32(cmdMarche.ExecuteScalar()) == 0)
+                                    throw new UnauthorizedAccessException("Le marché sélectionné n'est pas accessible pour ce site.");
+                            }
+                        }
+
+                        object existingSite;
+                        using (var cmdExisting = new SqlCommand(
+                            "SELECT SITE_ID FROM FECRITURE WITH (UPDLOCK, HOLDLOCK) WHERE ID = @id", conn, tx))
+                        {
+                            cmdExisting.Parameters.AddWithValue("@id", id);
+                            existingSite = cmdExisting.ExecuteScalar();
+                        }
+                        Guid existingSiteId;
+                        if (existingSite == null || existingSite == DBNull.Value)
+                            throw new Exception("Écriture introuvable ou sans site.");
+                        if (!Guid.TryParse(existingSite.ToString(), out existingSiteId)
+                            || !SiteAccessHelper.CanAccessSite(conn, tx, ctx, existingSiteId))
+                            throw new UnauthorizedAccessException("Vous n'êtes pas autorisé à modifier cette écriture.");
+
                         JournalAccountValidation.ValidatePlan1BankAccounts(
                             conn, tx, journalId, parsedLignes);
 
@@ -388,6 +423,11 @@ public class EcritureEdit : IHttpHandler, IRequiresSessionState
                 id = id,
                 message = "Écriture modifiée avec succès."
             }));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            ctx.Response.StatusCode = 403;
+            ctx.Response.Write(new JavaScriptSerializer().Serialize(new { success = false, message = ex.Message }));
         }
         catch (SqlException sqlEx)
         {

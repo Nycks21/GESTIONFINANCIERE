@@ -46,6 +46,7 @@ public class GetLignesDelletrage : IHttpHandler, IRequiresSessionState
 
             // ⭐ Filtre : lignes lettrées uniquement (avec EXISTS actif)
             string whereClause = @" WHERE l.COMPTE_ID = @compteId
+                                      AND " + SiteAccessHelper.SiteScopeSql("e.SITE_ID", ctx) + @"
                                       AND EXISTS (
                                           SELECT 1 FROM FLETTRAGE_LIGNE fll
                                           INNER JOIN FLETTRAGE f ON f.ID = fll.LETTRAGE_ID
@@ -54,6 +55,8 @@ public class GetLignesDelletrage : IHttpHandler, IRequiresSessionState
                                       )";
             var parameters = new List<SqlParameter>();
             parameters.Add(new SqlParameter("@compteId", SqlDbType.UniqueIdentifier) { Value = compteGuid });
+            if (!SiteAccessHelper.IsUnrestricted(ctx))
+                parameters.Add(new SqlParameter("@siteAccessUserId", SqlDbType.Int) { Value = AuthHelper.GetUserId(ctx) });
 
             // ⭐ Filtre auxiliaire
             if (!string.IsNullOrEmpty(auxiliaire))

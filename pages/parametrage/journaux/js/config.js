@@ -23,5 +23,5 @@ window.JOURNAL_TYPES = [
     { code: 'BANQUE',              label: 'journaux.type.banque' },
     { code: 'CAISSE',              label: 'journaux.type.caisse' },
     { code: 'OPERATIONS_DIVERSES', label: 'journaux.type.operations_diverses' },
-    { code: 'GENERAL',             label: 'journaux.type.general' }
+    { code: 'JUSTIFICATION',       label: 'journaux.type.justification' }
 ];

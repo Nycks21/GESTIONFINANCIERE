@@ -54,6 +54,12 @@ public class GetJournaux : IHttpHandler, IRequiresSessionState
 
                 string whereClause = " WHERE j.DELETION_AT IS NULL";
                 var parameters = new List<SqlParameter>();
+                whereClause += @" AND EXISTS (
+                    SELECT 1 FROM FJOURNAL_SITE access_js
+                    WHERE access_js.JOURNAL_ID = j.ID
+                      AND " + SiteAccessHelper.SiteScopeSql("access_js.SITE_ID", ctx) + ")";
+                if (!SiteAccessHelper.IsUnrestricted(ctx))
+                    parameters.Add(new SqlParameter("@siteAccessUserId", System.Data.SqlDbType.Int) { Value = AuthHelper.GetUserId(ctx) });
 
                 if (!string.IsNullOrEmpty(search))
                 {
@@ -161,12 +167,14 @@ public class GetJournaux : IHttpHandler, IRequiresSessionState
                         INNER JOIN FSITE s ON s.ID = js.SITE_ID
                         WHERE js.JOURNAL_ID IN (" + inClause + @")
                           AND s.DELETION_AT IS NULL
+                          AND " + SiteAccessHelper.SiteScopeSql("js.SITE_ID", ctx) + @"
                         ORDER BY s.CODE";
 
                     using (SqlCommand cmd = new SqlCommand(sqlSites, conn))
                     {
                         for (int i = 0; i < ids.Count; i++)
                             cmd.Parameters.AddWithValue("@j" + i, ids[i]);
+                        SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
 
                         var map = new Dictionary<string, List<Dictionary<string, object>>>();
                         using (SqlDataReader r = cmd.ExecuteReader())

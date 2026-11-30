@@ -40,9 +40,15 @@ public class GetEcritureDetail : IHttpHandler, IRequiresSessionState
                            NUMERO, DATE_COMPTABLE, DATE_PIECE,
                            REFERENCE, REFERENCE_FACTURE, DATE_FACTURE,
                            LIBELLE, TOTAL_DEBIT, TOTAL_CREDIT, STATUT
-                    FROM FECRITURE WHERE ID = @id", conn))
+                    FROM FECRITURE
+                    WHERE ID = @id AND " + SiteAccessHelper.SiteScopeSql("FECRITURE.SITE_ID", ctx) +
+                    (SiteAccessHelper.IsUnrestricted(ctx) ? "" :
+                        @" AND EXISTS (SELECT 1 FROM FJOURNAL_SITE js
+                                       WHERE js.JOURNAL_ID = FECRITURE.JOURNAL_ID
+                                         AND js.SITE_ID = FECRITURE.SITE_ID)"), conn))
                 {
                     cmd.Parameters.AddWithValue("@id", id);
+                    SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
                     using (SqlDataReader r = cmd.ExecuteReader())
                     {
                         if (r.Read())

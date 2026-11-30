@@ -85,7 +85,10 @@ public class SaveLettrage : IHttpHandler, IRequiresSessionState
                                   INNER JOIN FLETTRAGE f ON f.ID = fll.LETTRAGE_ID
                                   WHERE fll.ECRITURE_LIGNE_ID = l.ID
                                     AND f.DELETION_AT IS NULL
-                              )";
+                              )
+                              AND " + SiteAccessHelper.SiteScopeSql("e.SITE_ID", ctx);
+                        if (!SiteAccessHelper.IsUnrestricted(ctx))
+                            sqlParams.Add(new SqlParameter("@siteAccessUserId", SqlDbType.Int) { Value = userId });
 
                         var foundStatuts = new List<string>();
                         var foundSens    = new List<string>();
@@ -157,12 +160,16 @@ public class SaveLettrage : IHttpHandler, IRequiresSessionState
                             using (var cmd = new SqlCommand(@"
                                 INSERT INTO FLETTRAGE_LIGNE (ID, LETTRAGE_ID, ECRITURE_LIGNE_ID, MONTANT_LETTRE, CREATED_BY, CREATED_AT)
                                 SELECT NEWID(), @lid, ID, MONTANT, @u, GETDATE()
-                                FROM FECRITURE_LIGNE WHERE ID = @elid", conn, tx))
+                                FROM FECRITURE_LIGNE l
+                                INNER JOIN FECRITURE e ON e.ID = l.ECRITURE_ID
+                                WHERE l.ID = @elid AND " + SiteAccessHelper.SiteScopeSql("e.SITE_ID", ctx), conn, tx))
                             {
                                 cmd.Parameters.AddWithValue("@lid", lettrageId);
                                 cmd.Parameters.AddWithValue("@elid", id);
                                 cmd.Parameters.AddWithValue("@u", userId);
-                                cmd.ExecuteNonQuery();
+                                SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
+                                if (cmd.ExecuteNonQuery() != 1)
+                                    throw new UnauthorizedAccessException("Vous n'êtes pas autorisé à lettrer cette ligne.");
                             }
                         }
 
@@ -182,6 +189,11 @@ public class SaveLettrage : IHttpHandler, IRequiresSessionState
                 message = "Lettrage effectué avec succès.",
                 code    = lettrageCode
             }));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            ctx.Response.StatusCode = 403;
+            ctx.Response.Write(serializer.Serialize(new { success = false, message = ex.Message }));
         }
         catch (Exception ex)
         {

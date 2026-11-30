@@ -33,13 +33,17 @@ public class GetMarcheLookups : IHttpHandler, IRequiresSessionState
 
                 // ─── Sites ───
                 using (SqlCommand cmd = new SqlCommand(@"
-                    SELECT ID, CODE, NOM FROM FSITE
-                    WHERE ACTIVE = 1 AND DELETION_AT IS NULL
-                    ORDER BY CODE", conn))
+                    SELECT s.ID, s.CODE, s.NOM FROM FSITE s
+                    WHERE s.ACTIVE = 1 AND s.DELETION_AT IS NULL
+                      AND " + SiteAccessHelper.SiteScopeSql("s.ID", ctx) + @"
+                    ORDER BY s.CODE", conn))
+                {
+                SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
                 using (SqlDataReader r = cmd.ExecuteReader())
                 {
                     while (r.Read())
                         sites.Add(Row3(r, "ID", "CODE", "NOM"));
+                }
                 }
 
                 // ─── Fournisseurs = comptes collectifs PLAN1 (CODE LIKE '4%') ───

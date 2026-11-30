@@ -63,6 +63,8 @@ public class MarcheSave : IHttpHandler, IRequiresSessionState
       Guid tmp;
       Guid siteGuid = Guid.Empty;
       bool hasSite = !string.IsNullOrEmpty(siteId) && Guid.TryParse(siteId, out siteGuid);
+      if (!hasSite)
+      { ctx.Response.Write("{\"success\":false,\"message\":\"Site requis.\"}"); return; }
 
       Guid fourGuid = Guid.Empty;
       bool hasFour = !string.IsNullOrEmpty(fournisseurId) && Guid.TryParse(fournisseurId, out fourGuid);
@@ -127,6 +129,26 @@ public class MarcheSave : IHttpHandler, IRequiresSessionState
         {
           try
           {
+            if (!SiteAccessHelper.CanAccessSite(conn, tx, ctx, siteGuid))
+              throw new UnauthorizedAccessException("Vous n'êtes pas autorisé à utiliser ce site.");
+
+            if (isEdit)
+            {
+              object existingSite;
+              using (var cmdExisting = new SqlCommand(
+                  "SELECT SITE_ID FROM FMARCHE WITH (UPDLOCK, HOLDLOCK) WHERE ID = @id AND DELETION_AT IS NULL", conn, tx))
+              {
+                cmdExisting.Parameters.AddWithValue("@id", id);
+                existingSite = cmdExisting.ExecuteScalar();
+              }
+              Guid existingSiteId;
+              if (existingSite == null || existingSite == DBNull.Value)
+                throw new Exception("Marché introuvable ou déjà supprimé.");
+              if (!Guid.TryParse(existingSite.ToString(), out existingSiteId)
+                  || !SiteAccessHelper.CanAccessSite(conn, tx, ctx, existingSiteId))
+                throw new UnauthorizedAccessException("Vous n'êtes pas autorisé à modifier ce marché.");
+            }
+
             using (var cmdChk = new SqlCommand(@"
                             SELECT COUNT(1) FROM FMARCHE
                             WHERE NUMERO = @n AND (@id IS NULL OR ID <> @id)", conn, tx))
@@ -247,7 +269,7 @@ public class MarcheSave : IHttpHandler, IRequiresSessionState
                                     MONTANT_LOC_HT=@tlh, MONTANT_LOC_TVA=@tlt, MONTANT_LOC_TTC=@ltt,
                                     MONTANT_DEV_HT=@tdh, MONTANT_DEV_TVA=@tdt, MONTANT_DEV_TTC=@dtt,
                                     UPDATED_BY=@u, UPDATED_AT=GETDATE()
-                                WHERE ID=@id", conn, tx))
+                                WHERE ID=@id AND " + SiteAccessHelper.SiteScopeSql("FMARCHE.SITE_ID", ctx), conn, tx))
               {
                 AddHeaderParams(cmd, siteGuid, hasSite, numero, description, coursDevise,
                     typeMarche, modePassation, statut, dateLancement, dateAttribution,
@@ -255,7 +277,9 @@ public class MarcheSave : IHttpHandler, IRequiresSessionState
                     auxiliaire, totalLocHT, totalLocTVA, totalLocTTC,
                     totalDevHT, totalDevTVA, totalDevTTC, userId);
                 cmd.Parameters.AddWithValue("@id", id);
-                cmd.ExecuteNonQuery();
+                SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
+                if (cmd.ExecuteNonQuery() != 1)
+                  throw new UnauthorizedAccessException("Vous n'êtes pas autorisé à modifier ce marché.");
               }
 
               using (var cmdDel = new SqlCommand(
@@ -370,6 +394,11 @@ public class MarcheSave : IHttpHandler, IRequiresSessionState
         id = finalId,
         message = isEdit ? "Marché modifié." : "Marché créé."
       }));
+    }
+    catch (UnauthorizedAccessException ex)
+    {
+      ctx.Response.StatusCode = 403;
+      ctx.Response.Write(new JavaScriptSerializer().Serialize(new { success = false, message = ex.Message }));
     }
     catch (SqlException sqlEx)
     {

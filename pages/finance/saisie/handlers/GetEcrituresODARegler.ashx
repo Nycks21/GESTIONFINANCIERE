@@ -115,11 +115,14 @@ public class GetEcrituresODARegler : IHttpHandler, IRequiresSessionState
                   AND l.LETTRABLE = 1
                   AND l.MONTANT > ISNULL(reg.MONTANT_REGLE, 0)  -- pas totalement réglé
                   AND (@unletteredOnly = 0 OR reg.ECRITURE_LIGNE_ID IS NULL)
-                  AND e.STATUT NOT IN ('ANNULEE')";
+                  AND e.STATUT NOT IN ('ANNULEE')
+                  AND " + SiteAccessHelper.SiteScopeSql("e.SITE_ID", ctx);
 
             var parameters = new List<SqlParameter>();
             parameters.Add(new SqlParameter("@compteId", SqlDbType.UniqueIdentifier) { Value = compteGuid });
             parameters.Add(new SqlParameter("@unletteredOnly", SqlDbType.Bit) { Value = unletteredOnly });
+            if (!SiteAccessHelper.IsUnrestricted(ctx))
+                parameters.Add(new SqlParameter("@siteAccessUserId", SqlDbType.Int) { Value = AuthHelper.GetUserId(ctx) });
 
             if (!string.IsNullOrEmpty(auxiliaire))
             {

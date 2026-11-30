@@ -33,9 +33,15 @@ public class GetJournauxStats : IHttpHandler, IRequiresSessionState
                         COUNT(*) AS Total,
                         SUM(CASE WHEN ACTIVE = 1 THEN 1 ELSE 0 END) AS Actives,
                         SUM(CASE WHEN ACTIVE = 0 THEN 1 ELSE 0 END) AS Inactives
-                    FROM FJOURNAL
-                    WHERE DELETION_AT IS NULL";
+                    FROM FJOURNAL j
+                    WHERE j.DELETION_AT IS NULL
+                      AND EXISTS (
+                          SELECT 1 FROM FJOURNAL_SITE js
+                          WHERE js.JOURNAL_ID = j.ID
+                            AND " + SiteAccessHelper.SiteScopeSql("js.SITE_ID", ctx) + ")";
                 using (SqlCommand cmd = new SqlCommand(sql, conn))
+                {
+                SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
                 using (SqlDataReader r = cmd.ExecuteReader())
                 {
                     if (r.Read())
@@ -44,6 +50,7 @@ public class GetJournauxStats : IHttpHandler, IRequiresSessionState
                         actives   = r["Actives"]   == DBNull.Value ? 0 : Convert.ToInt32(r["Actives"]);
                         inactives = r["Inactives"] == DBNull.Value ? 0 : Convert.ToInt32(r["Inactives"]);
                     }
+                }
                 }
             }
 

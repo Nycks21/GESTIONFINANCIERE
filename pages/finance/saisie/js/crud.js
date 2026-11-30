@@ -209,6 +209,8 @@ function newEcriture() {
 
     var defaultSiteId = _getDefaultSiteId();
     if (defaultSiteId) _setVal('ecrSite', defaultSiteId);
+    _setVal('ecrJournal', '');
+    filterJournalOptionsForSite();
 
     clearFormLigne();
     renderGrid();
@@ -266,6 +268,7 @@ async function editEcriture(id) {
 
         _setVal('editingId', ecr.ID);
         _setVal('ecrSite', ecr.SITE_ID || '');
+        filterJournalOptionsForSite();
         _setVal('ecrJournal', ecr.JOURNAL_ID);
         _setVal('ecrExercice', ecr.EXERCICE_ID);
         _setVal('ecrDevise', ecr.MONNAIE_ID);

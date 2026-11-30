@@ -45,7 +45,7 @@ public partial class administrations_accueil : Page
 
         TryAddCard(
             code:    "changepwd",
-            url:     "~/pages/administrations/utilisateur/changepwd.aspx",
+            url:     "~/pages/administrations/reset/resetpwd.aspx",
             icon:    "fas fa-key",
             textKey: "menu.changepwd",
             descKey: "admin.card.changepwd_desc"
@@ -53,7 +53,7 @@ public partial class administrations_accueil : Page
 
         TryAddCard(
             code:    "requete",
-            url:     "~/pages/administrations/requete/requete.aspx",
+            url:     "~/pages/administrations/requete/requetes.aspx",
             icon:    "fas fa-question-circle",
             textKey: "menu.requete",
             descKey: "admin.card.requete_desc"

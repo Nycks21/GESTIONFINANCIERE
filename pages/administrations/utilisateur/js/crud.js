@@ -46,6 +46,54 @@ function setPermissionsCheckboxesEnabled(enabled) {
     }
 }
 
+function getSelectedUserSiteIds() {
+    return Array.prototype.map.call(
+        document.querySelectorAll("#userSiteAccessContainer .user-site-access-checkbox:checked"),
+        function (checkbox) { return checkbox.value; }
+    );
+}
+
+function renderUserSiteOptions(sites) {
+    var container = document.getElementById("userSiteAccessContainer");
+    if (!container) return;
+    container.innerHTML = "";
+
+    if (!sites || !sites.length) {
+        var empty = document.createElement("span");
+        empty.style.color = "#6c757d";
+        empty.textContent = "Aucun site disponible pour votre compte.";
+        container.appendChild(empty);
+        return;
+    }
+
+    sites.forEach(function (site) {
+        var label = document.createElement("label");
+        label.style.cssText = "display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;";
+
+        var checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.className = "user-site-access-checkbox";
+        checkbox.value = site.ID;
+        checkbox.checked = site.SELECTED === true || site.SELECTED === 1;
+
+        var text = document.createElement("span");
+        text.textContent = site.CODE + " — " + site.NOM;
+
+        label.appendChild(checkbox);
+        label.appendChild(text);
+        container.appendChild(label);
+    });
+}
+
+async function loadUserSiteOptions(userId) {
+    var response = await fetch(apiUrl(API_USERS.sites + "?userId=" + encodeURIComponent(userId || 0)));
+    var data = await safeJson(response);
+    if (!response.ok || !data.success) {
+        throw new Error(data.message || "Impossible de charger les sites autorisés.");
+    }
+    renderUserSiteOptions(data.sites || []);
+}
+
 // ============================================================================
 // MODAL AJOUT / MODIF
 // ============================================================================
@@ -61,6 +109,12 @@ async function openAddUserModal(event) {
     currentMode = "ajout";
     currentUserId = null;
     resetModalForm();
+    try {
+        await loadUserSiteOptions(0);
+    } catch (err) {
+        Swal.fire({ icon: "error", title: T('users.msg.error_title', 'Erreur'), text: err.message });
+        return false;
+    }
 
     var usernameField = document.getElementById("username");
     if (usernameField) {
@@ -83,7 +137,7 @@ async function openAddUserModal(event) {
     return false;
 }
 
-function openEditUserModal(userId, event) {
+async function openEditUserModal(userId, event) {
     if (event) { event.preventDefault(); event.stopPropagation(); }
     var user = findUserById(userId);
     if (!user) {
@@ -140,6 +194,13 @@ function openEditUserModal(userId, event) {
     else applyDefaultPermissionsByRole(user.ROLEID);
     setPermissionsCheckboxesEnabled(true);
 
+    try {
+        await loadUserSiteOptions(userId);
+    } catch (err) {
+        Swal.fire({ icon: "error", title: T('users.msg.error_title', 'Erreur'), text: err.message });
+        return false;
+    }
+
     document.querySelector("#userModalTitle").innerHTML =
         '<i class="fas fa-user-edit"></i> ' + T('users.modal.edit_title', "Modifier l'utilisateur");
     showModal();
@@ -157,6 +218,7 @@ function resetModalForm() {
     if (statutSelect) statutSelect.value = "Actif";
     setPermissionsCheckboxes([]);
     setPermissionsCheckboxesEnabled(true);
+    renderUserSiteOptions([]);
 }
 
 // ============================================================================
@@ -218,7 +280,8 @@ async function createUserFromModal() {
         USERNAME: username, NOM: nom, PWD: password, EMAIL: email,
         TELEPHONE: telephone, ROLEID: roleId,
         ACTIVE: statut === "Actif" ? 1 : 0,
-        PERMISSIONS: permissions
+        PERMISSIONS: permissions,
+        SITE_IDS: getSelectedUserSiteIds()
     };
 
     try {
@@ -311,6 +374,7 @@ async function updateUserFromModal() {
     params.append("telephone", telephone);
     params.append("active", statut === "Actif" ? 1 : 0);
     params.append("permissions", JSON.stringify(permissions));
+    params.append("siteIds", JSON.stringify(getSelectedUserSiteIds()));
     if (password) params.append("password", password);
 
     try {

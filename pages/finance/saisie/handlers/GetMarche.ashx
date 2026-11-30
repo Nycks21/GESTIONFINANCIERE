@@ -42,7 +42,10 @@ public class GetMarche : IHttpHandler, IRequiresSessionState
                     FROM FMARCHE
                     WHERE DELETION_AT IS NULL
                       AND STATUT <> 3                  -- 3 = ANNULÉ
+                      AND " + SiteAccessHelper.SiteScopeSql("FMARCHE.SITE_ID", ctx) + @"
                     ORDER BY DATE_SIGNATURE DESC, NUMERO DESC", conn))
+                {
+                    SiteAccessHelper.AddSiteScopeParameter(cmd, ctx);
                 using (SqlDataReader r = cmd.ExecuteReader())
                 {
                     while (r.Read())
@@ -57,6 +60,7 @@ public class GetMarche : IHttpHandler, IRequiresSessionState
                         d["FOURNISSEUR_NOM"] = r["FOURNISSEUR_NOM"] == DBNull.Value ? "" : r["FOURNISSEUR_NOM"].ToString();
                         marches.Add(d);
                     }
+                }
                 }
             }
 

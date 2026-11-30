@@ -141,6 +141,15 @@ protected void Page_Load(object sender, EventArgs e)
         int active             = GetIntValue(data, "active", 1);
         string password        = GetStringValue(data, "password");
         string permissionsJson = GetStringValue(data, "permissions");
+        bool hasSiteIds = data.ContainsKey("siteIds");
+        List<Guid> siteIds = new List<Guid>();
+        if (hasSiteIds)
+        {
+            object rawSiteIds = data["siteIds"];
+            if (rawSiteIds is string)
+                rawSiteIds = new JavaScriptSerializer().DeserializeObject((string)rawSiteIds);
+            siteIds = SiteAccessHelper.ParseSiteIds(rawSiteIds);
+        }
 
         // ─── Validation ───
         if (userId <= 0) { WriteResponse(false, "ID utilisateur invalide (reçu : " + userId + ")"); return; }
@@ -164,9 +173,29 @@ protected void Page_Load(object sender, EventArgs e)
                 var permsList = new JavaScriptSerializer().Deserialize<List<string>>(permissionsJson);
                 if (permsList != null)
                 {
+                    var allowedPermissions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    var permissionCodes = AuthHelperDashboard.AllMenus
+                        .Concat(AuthHelperStock.AllMenus)
+                        .Concat(AuthHelperFinance.AllMenus)
+                        .Select(menu => menu.Code)
+                        .Where(code => !string.IsNullOrEmpty(code))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    foreach (string code in permissionCodes)
+                        allowedPermissions[code] = code;
+
+                    AddLegacyPermissionAliases(allowedPermissions, AuthHelperDashboard.CheckboxIdByCode, permissionCodes);
+                    AddLegacyPermissionAliases(allowedPermissions, AuthHelperStock.CheckboxIdByCode, permissionCodes);
+                    AddLegacyPermissionAliases(allowedPermissions, AuthHelperFinance.CheckboxIdByCode, permissionCodes);
+
                     foreach (string p in permsList)
-                        if (AuthHelper.AllMenus.Any(m => m.Code == p))
-                            validatedPermissions.Add(p);
+                    {
+                        string permissionCode;
+                        if (!string.IsNullOrEmpty(p)
+                            && allowedPermissions.TryGetValue(p, out permissionCode)
+                            && !validatedPermissions.Contains(permissionCode))
+                            validatedPermissions.Add(permissionCode);
+                    }
                 }
             }
             catch
@@ -239,23 +268,38 @@ protected void Page_Load(object sender, EventArgs e)
 
             query += " WHERE IDUSER = @ID AND DELETION_AT IS NULL";
 
-            using (SqlCommand cmd = new SqlCommand(query, conn))
+            using (SqlTransaction transaction = conn.BeginTransaction())
             {
-                cmd.Parameters.AddWithValue("@NOM", nom);
-                cmd.Parameters.AddWithValue("@EMAIL", email);
-                cmd.Parameters.AddWithValue("@ROLEID", roleId);
-                cmd.Parameters.AddWithValue("@TELEPHONE", string.IsNullOrEmpty(telephone) ? (object)DBNull.Value : telephone);
-                cmd.Parameters.AddWithValue("@ACTIVE", active);
-                cmd.Parameters.AddWithValue("@UPDATED_BY", currentUserId);
-                cmd.Parameters.AddWithValue("@ID", userId);
+                try
+                {
+                    using (SqlCommand cmd = new SqlCommand(query, conn, transaction))
+                    {
+                        cmd.Parameters.AddWithValue("@NOM", nom);
+                        cmd.Parameters.AddWithValue("@EMAIL", email);
+                        cmd.Parameters.AddWithValue("@ROLEID", roleId);
+                        cmd.Parameters.AddWithValue("@TELEPHONE", string.IsNullOrEmpty(telephone) ? (object)DBNull.Value : telephone);
+                        cmd.Parameters.AddWithValue("@ACTIVE", active);
+                        cmd.Parameters.AddWithValue("@UPDATED_BY", currentUserId);
+                        cmd.Parameters.AddWithValue("@ID", userId);
 
-                if (!string.IsNullOrEmpty(password))
-                    cmd.Parameters.AddWithValue("@PWD", PasswordHelper.HashPassword(password));
-                if (validatedPermissionsJson != null)
-                    cmd.Parameters.AddWithValue("@PERMISSIONS", validatedPermissionsJson);
+                        if (!string.IsNullOrEmpty(password))
+                            cmd.Parameters.AddWithValue("@PWD", PasswordHelper.HashPassword(password));
+                        if (validatedPermissionsJson != null)
+                            cmd.Parameters.AddWithValue("@PERMISSIONS", validatedPermissionsJson);
 
-                int rowsAffected = cmd.ExecuteNonQuery();
-                if (rowsAffected == 0) { WriteResponse(false, "Aucune modification effectuée"); return; }
+                        int rowsAffected = cmd.ExecuteNonQuery();
+                        if (rowsAffected == 0) { WriteResponse(false, "Aucune modification effectuée"); return; }
+                    }
+
+                    if (hasSiteIds)
+                        SiteAccessHelper.SaveUserSites(conn, transaction, Context, userId, siteIds);
+                    transaction.Commit();
+                }
+                catch
+                {
+                    try { transaction.Rollback(); } catch { }
+                    throw;
+                }
             }
 
             LogSecurityAction(conn, currentUserId, "USER_UPDATE",
@@ -263,6 +307,16 @@ protected void Page_Load(object sender, EventArgs e)
 
             WriteResponse(true, "Utilisateur mis à jour avec succès", userId);
         }
+    }
+    catch (UnauthorizedAccessException ex)
+    {
+        Response.StatusCode = 403;
+        WriteResponse(false, ex.Message);
+    }
+    catch (ArgumentException ex)
+    {
+        Response.StatusCode = 400;
+        WriteResponse(false, ex.Message);
     }
     catch (SqlException ex)
     {
@@ -281,6 +335,36 @@ protected void Page_Load(object sender, EventArgs e)
 // ═══════════════════════════════════════════════════════════════
 // HELPERS
 // ═══════════════════════════════════════════════════════════════
+private void AddLegacyPermissionAliases(
+    IDictionary<string, string> permissionCodesByInput,
+    IDictionary<string, string> checkboxIdsByCode,
+    IEnumerable<string> allowedPermissionCodes)
+{
+    var allowed = new HashSet<string>(allowedPermissionCodes, StringComparer.OrdinalIgnoreCase);
+    foreach (var entry in checkboxIdsByCode)
+    {
+        if (!allowed.Contains(entry.Key) || string.IsNullOrEmpty(entry.Value))
+            continue;
+
+        string alias = entry.Value;
+        string[] prefixes = { "permission", "perm", "chk", "cb" };
+        foreach (string prefix in prefixes)
+        {
+            if (!alias.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            alias = alias.Substring(prefix.Length);
+            if (alias.StartsWith("_", StringComparison.Ordinal) || alias.StartsWith("-", StringComparison.Ordinal))
+                alias = alias.Substring(1);
+            break;
+        }
+
+        alias = alias.Replace('_', '.').Replace('-', '.').ToLowerInvariant();
+        if (!string.IsNullOrEmpty(alias))
+            permissionCodesByInput[alias] = entry.Key;
+    }
+}
+
 private int SafeCount(Func<int> counter)
 {
     try { return counter(); } catch { return -1; }

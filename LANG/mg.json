@@ -2409,5 +2409,6 @@
   "section.traitement": "Fikarakarana",
   "saisie.col.sub": "Mpamatsy",
   "menu.liste": "Lisitry ny fanoratana",
-  "saisie.msg.no_line_selected": "Tsy misy andalana voafantina."
+  "saisie.msg.no_line_selected": "Tsy misy andalana voafantina.",
+  "journaux.type.justification": "Fanamarinana"
 }

@@ -46,10 +46,13 @@ public class GetLignesLettrage : IHttpHandler, IRequiresSessionState
 
             // ⭐ Clause de base (commune à toutes les requêtes)
             string baseWhere = @" WHERE l.COMPTE_ID = @compteId
-                                    AND l.LETTRABLE = 1";
+                                    AND l.LETTRABLE = 1
+                                    AND " + SiteAccessHelper.SiteScopeSql("e.SITE_ID", ctx);
 
             var parameters = new List<SqlParameter>();
             parameters.Add(new SqlParameter("@compteId", SqlDbType.UniqueIdentifier) { Value = compteGuid });
+            if (!SiteAccessHelper.IsUnrestricted(ctx))
+                parameters.Add(new SqlParameter("@siteAccessUserId", SqlDbType.Int) { Value = AuthHelper.GetUserId(ctx) });
 
             // Filtre AUXILIAIRE
             if (!string.IsNullOrEmpty(auxiliaire))

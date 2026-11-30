@@ -16,6 +16,7 @@
         list:             'ListUser.aspx',
         create:           'users.aspx',
         update:           'updateUser.aspx',
+        sites:            'GetUserSites.aspx',
         delete:           'DeleteUser.aspx',
 
         // ─── Licence ───

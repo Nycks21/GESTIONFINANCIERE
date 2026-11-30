@@ -29,12 +29,14 @@ public class GetDernieresActivites : IHttpHandler, IRequiresSessionState
                   FROM FECRITURE E
                   INNER JOIN FJOURNAL J ON J.ID = E.JOURNAL_ID
                   LEFT  JOIN USERS    U ON U.IDUSER = E.CREATED_BY
+                 WHERE " + SiteAccessHelper.SiteScopeSql("E.SITE_ID", context) + @"
                  ORDER BY E.CREATED_AT DESC;";
 
             using (var cn = new SqlConnection(AuthHelper.GetConnectionString()))
             using (var cmd = new SqlCommand(sql, cn))
             {
                 cn.Open();
+                SiteAccessHelper.AddSiteScopeParameter(cmd, context);
                 using (var rd = cmd.ExecuteReader())
                 {
                     while (rd.Read())
