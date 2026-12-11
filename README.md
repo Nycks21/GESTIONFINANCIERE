@@ -1,130 +1,98 @@
-# [AdminLTE - Bootstrap 4 Admin Dashboard](https://adminlte.io)
+# QR COLLECT
 
-[![npm version](https://img.shields.io/npm/v/admin-lte/latest.svg)](https://www.npmjs.com/package/admin-lte)
-[![Packagist](https://img.shields.io/packagist/v/almasaeed2010/adminlte.svg)](https://packagist.org/packages/almasaeed2010/adminlte)
-[![cdn version](https://data.jsdelivr.com/v1/package/npm/admin-lte/badge)](https://www.jsdelivr.com/package/npm/admin-lte)
-[![Gitpod Ready-to-Code](https://img.shields.io/badge/Gitpod-Ready--to--Code-blue?logo=gitpod)](https://gitpod.io/from-referrer/)
-[![Open in Visual Studio Code](https://open.vscode.dev/badges/open-in-vscode.svg)](https://open.vscode.dev/ColorlibHQ/AdminLTE)
-[![Discord Invite](https://img.shields.io/badge/discord-join%20now-green)](https://discord.gg/jfdvjwFqfz)
+Application indépendante de GESTION FINANCIERE pour collecter des textes et des
+photos via un lien ou un QR Code.
 
-**AdminLTE** is a fully responsive administration template. Based on **[Bootstrap 4.6](https://getbootstrap.com/)** framework and also the JS/jQuery plugin.
-Highly customizable and easy to use. Fits many screen resolutions from small mobile devices to large desktops.
+## Architecture
 
-**Preview on [AdminLTE.io](https://adminlte.io/themes/v3)**
+- `frontend/` : interface Vue 3 / Vite.
+- `backend/` : API FastAPI et accès SQLAlchemy.
+- `database/QR_COLLECT.sql` : schéma SQL Server.
+- `storage/` : originaux et miniatures, conservés hors des tables SQL.
 
-## Looking for Premium Templates?
+## Base SQL Server
 
-AdminLTE.io just opened a new premium templates page. Hand picked to ensure the best quality and the most affordable
-prices. Visit <https://adminlte.io/premium> for more information.
+Le fichier `database/QR_COLLECT.sql` recrée la base `QRCOLLECT` et supprime
+irréversiblement son contenu actuel. Ne l’exécutez pas sur une base qui contient
+des données à conserver.
 
-!["AdminLTE Presentation"](https://adminlte.io/AdminLTE3.png "AdminLTE Presentation")
+Pour une base existante, appliquez `database/MIGRATION_RECYCLE.sql` : cette
+migration ajoute les colonnes de suppression logique et leur index sans
+supprimer de données. Le backend applique automatiquement la migration
+additive équivalente à SQLite au démarrage.
 
-**AdminLTE** has been carefully coded with clear comments in all of its JS, SCSS and HTML files.
-SCSS has been used to increase code customizability.
+Dans un environnement de développement, l’API démarre par défaut avec SQLite.
+Pour utiliser SQL Server, définissez `DATABASE_URL` avant de lancer l’API.
+Exemple de format SQLAlchemy avec Microsoft ODBC Driver 18 :
 
-## Quick start
-There are multiple ways to install AdminLTE.
-
-### Download & Changelog:
-Always Recommended to download from GitHub latest release [AdminLTE 3](https://github.com/ColorlibHQ/AdminLTE/releases/latest) for bug free and latest features.\
-Visit the [releases](https://github.com/ColorlibHQ/AdminLTE/releases) page to view the changelog.\
-Legacy Releases are [AdminLTE 2](https://github.com/ColorlibHQ/AdminLTE/releases/tag/v2.4.18) / [AdminLTE 1](https://github.com/ColorlibHQ/AdminLTE/releases/tag/1.3.1).
-
-## Stable release
-### Grab from [jsdelivr](https://www.jsdelivr.com/package/npm/admin-lte) CDN:
-_**Important Note**: You needed to add separately cdn links for plugins in your project._
-```html
-<script src="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/js/adminlte.min.js"></script>
-```
-```html
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/css/adminlte.min.css">
-```
-### Using The Command Line:
-_**Important Note**: To install it via npm/Yarn, you need at least Node.js 14 or higher._
-#### Via npm
-```bash
-npm install admin-lte@^3.2 --save
-```
-#### Via Yarn
-```bash
-yarn add admin-lte@^3.2
-```
-#### Via Composer
-```bash
-composer require "almasaeed2010/adminlte=~3.2"
-```
-#### Via Git
-```bash
-git clone https://github.com/ColorlibHQ/AdminLTE.git
+```text
+mssql+pyodbc://<utilisateur>:<mot_de_passe>@<serveur>/QRCOLLECT?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes
 ```
 
-## Documentation
+La connexion utilise l’authentification SQL Server (nom d’utilisateur et mot de
+passe), pas l’identité Windows/IIS. Activez le mode mixte SQL Server et utilisez
+un compte SQL autorisé sur `QRCOLLECT`. Le pilote Microsoft ODBC Driver 18 doit
+être installé sur la machine qui exécute l’API. Ne mettez pas les identifiants
+dans le dépôt. Initialisez la base et ses tables avec le script SQL avant de
+démarrer l’API.
 
-Visit the [online documentation](https://adminlte.io/docs/3.2/) for the most
-updated guide. Information will be added on a weekly basis.
+La page IIS de configuration se connecte à SQL Server avec ce compte SQL.
+DPAPI n’est utilisé que pour protéger le mot de passe au repos dans `conn.config`;
+il ne choisit pas le mode d’authentification SQL.
 
-## Browsers support
+Avec Docker Compose, créez un fichier `.env` à la racine contenant votre URL
+SQLAlchemy `DATABASE_URL`. Sans cette variable, Compose utilise une base SQLite
+de développement persistée dans un volume Docker.
 
-| [<img src="https://raw.githubusercontent.com/alrra/browser-logos/master/src/edge/edge_48x48.png" alt="IE / Edge" width="24px" height="24px" />](http://godban.github.io/browsers-support-badges/)<br/>IE / Edge | [<img src="https://raw.githubusercontent.com/alrra/browser-logos/master/src/firefox/firefox_48x48.png" alt="Firefox" width="24px" height="24px" />](http://godban.github.io/browsers-support-badges/)<br/>Firefox | [<img src="https://raw.githubusercontent.com/alrra/browser-logos/master/src/chrome/chrome_48x48.png" alt="Chrome" width="24px" height="24px" />](http://godban.github.io/browsers-support-badges/)<br/>Chrome | [<img src="https://raw.githubusercontent.com/alrra/browser-logos/master/src/safari/safari_48x48.png" alt="Safari" width="24px" height="24px" />](http://godban.github.io/browsers-support-badges/)<br/>Safari | [<img src="https://raw.githubusercontent.com/alrra/browser-logos/master/src/safari-ios/safari-ios_48x48.png" alt="iOS Safari" width="24px" height="24px" />](http://godban.github.io/browsers-support-badges/)<br/>iOS Safari | [<img src="https://raw.githubusercontent.com/alrra/browser-logos/master/src/samsung-internet/samsung-internet_48x48.png" alt="Samsung" width="24px" height="24px" />](http://godban.github.io/browsers-support-badges/)<br/>Samsung | [<img src="https://raw.githubusercontent.com/alrra/browser-logos/master/src/opera/opera_48x48.png" alt="Opera" width="24px" height="24px" />](http://godban.github.io/browsers-support-badges/)<br/>Opera | [<img src="https://raw.githubusercontent.com/alrra/browser-logos/master/src/vivaldi/vivaldi_48x48.png" alt="Vivaldi" width="24px" height="24px" />](http://godban.github.io/browsers-support-badges/)<br/>Vivaldi | [<img src="https://raw.githubusercontent.com/alrra/browser-logos/master/src/electron/electron_48x48.png" alt="Electron" width="24px" height="24px" />](http://godban.github.io/browsers-support-badges/)<br/>Electron |
-| --------- | --------- | --------- | --------- | --------- | --------- | --------- | --------- | --------- |
-| IE10, IE11, Edge| last 2 versions| last 2 versions| last 2 versions| last 2 versions| last 2 versions| last 2 versions| last 2 versions| last 2 versions
+```powershell
+$env:DATABASE_URL = "mssql+pyodbc://<utilisateur>:<mot_de_passe>@<serveur>/QRCOLLECT?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
+cd backend
+python -m pip install -r requirements.txt
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
 
-## Light Mode (Only Dark Mode Removed)
-You can use light-mode-only version, if you are not using dark mode and also file size less without dark-mode.
+## Délai entre les inscriptions
 
-File Location `./dist/css/alt/adminlte.light.css`
+Avec SQLite, la table `QC_DEVICE_SESSION` est créée automatiquement dans
+`qrcollect.db` au démarrage de l’API. Un token aléatoire est gardé dans un cookie
+HttpOnly persistant pendant 30 jours; seul son hash est enregistré en base. Après
+création d’un profil, une nouvelle inscription est bloquée pendant cinq minutes.
+Le bouton « Retour vers l’étape 1 » relance ce délai et le compte à rebours est
+rechargé depuis l’API après actualisation. Le contrôle final est toujours fait
+côté serveur. Les sessions de plus de 30 jours sont nettoyées lors du chargement
+d’une session d’inscription.
 
+## Frontend
 
-## Compile dist files
+Dans un autre terminal :
 
-To compile the dist files you need Node.js/npm, clone/download the repo then:
+```powershell
+cd frontend
+npm install
+npm run dev
+```
 
-1. `npm install` (install npm deps)
-2. _Optional:_ `npm run dev` (developer mode, autocompile with browsersync support for live demo)
-3. `npm run production` (compile css/js files)
+Pour servir le frontend depuis IIS, exécutez `npm run build` dans `frontend/`.
+Le formulaire d’administration QR COLLECT est à `/admin`; les redirections de
+connexion IIS et ASP.NET pointent maintenant vers cette route. Le `web.config`
+redirige `/api` et `/storage` vers l’API locale sur le port 8000. Installez IIS
+Application Request Routing (ARR), activez **Enable proxy** dans ses paramètres
+serveur, et laissez l’API démarrée sur `127.0.0.1:8000`. En production, le
+frontend utilise automatiquement la même origine pour l’API; en développement,
+Vite relaie `/api` et `/storage` vers `http://127.0.0.1:8000`. Le frontend utilise
+la même origine que la page afin que les liens ngrok ne ciblent pas le
+`localhost` de chaque visiteur. `VITE_API_URL` peut remplacer cette adresse
+relative uniquement si l’API dispose d’une URL accessible par les navigateurs.
 
+Les suppressions d’inscriptions sont logiques. Les textes et les métadonnées
+restent dans SQL; les photos et miniatures sont déplacées vers `backend/RECYCLE/`
+(ou le volume `qrcollect_recycle` avec Docker Compose) jusqu’à restauration.
 
-## Contributing
+- Collecte : <http://localhost:5173>
+- Administration : <http://localhost:5173/admin>
+- Documentation API : <http://127.0.0.1:8000/docs>
 
-Please read through our [contributing guidelines](https://github.com/ColorlibHQ/AdminLTE/tree/master/.github/CONTRIBUTING.md). Included are directions for opening issues, coding standards, and notes on development.
-
-Editor preferences are available in the [editor config](https://github.com/twbs/bootstrap/blob/main/.editorconfig) for easy use in common text editors. Read more and download plugins at <https://editorconfig.org/>.
-
-
-## License
-
-AdminLTE is an open source project by [AdminLTE.io](https://adminlte.io) that is licensed under [MIT](https://opensource.org/licenses/MIT).
-AdminLTE.io reserves the right to change the license of future releases.
-
-## Image Credits
-
-- [Pixeden](http://www.pixeden.com/psd-web-elements/flat-responsive-showcase-psd)
-- [Graphicsfuel](https://www.graphicsfuel.com/2013/02/13-high-resolution-blur-backgrounds/)
-- [Pickaface](https://pickaface.net/)
-- [Unsplash](https://unsplash.com/)
-- [Uifaces](http://uifaces.com/)
-
-## Configuration SQL Server (IIS)
-
-La page `ConfigurationBDD.aspx` est réservée à l’administration. Lorsque la connexion
-SQL Server est indisponible, l’activation initiale est possible uniquement depuis la
-machine IIS avec le jeton `GESTIONFINANCIERE_DB_SETUP_TOKEN`, défini dans
-l’environnement du processus IIS (ne pas le placer dans le dépôt ni dans `web.config`).
-Utilisez un jeton aléatoire fort, protégez son stockage et recyclez le pool après l’avoir
-défini. L’activation refuse les requêtes locales relayées avec `Forwarded` ou
-`X-Forwarded-For` ; derrière un proxy, ouvrez la page directement sur IIS. Une fois
-la base opérationnelle, l’accès à la configuration exige un compte
-administrateur de l’application.
-
-Le pool IIS doit pouvoir écrire dans `web.config` pour enregistrer la configuration
-et dans `App_Data` pour journaliser les opérations. Limitez ces droits à l’identité du
-pool concerné. La section `connectionStrings` est chiffrée avec le fournisseur de
-protection de configuration Windows lors de l’enregistrement. La licence `bin/licence.key`
-doit être valide ; la page de configuration ne contourne pas son contrôle.
-
-Pour une nouvelle installation, testez d’abord le serveur et les permissions, puis
-confirmez explicitement la création. L’application refuse toute base déjà existante.
-Le schéma est adapté depuis `update/BDDSQLCONSO.sql` sans exécuter ses instructions
-de suppression/création de base et sans son compte administrateur par défaut ; le
-formulaire crée le premier compte avec un mot de passe haché. Si l’initialisation
-échoue, la base partielle n’est pas enregistrée ni supprimée automatiquement.
+Le mot de passe administrateur et la clé de signature doivent être configurés
+avec `QRCOLLECT_ADMIN_PASSWORD` et `QRCOLLECT_TOKEN_SECRET` avant tout
+déploiement. Les valeurs de développement par défaut ne sont pas adaptées à la
+production.
