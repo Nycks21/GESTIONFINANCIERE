@@ -1,7 +1,6 @@
 # QR COLLECT
 
-Application indépendante de GESTION FINANCIERE pour collecter des textes et des
-photos via un lien ou un QR Code.
+Application pour collecter des textes et des photos via un lien ou un QR Code.
 
 ## Architecture
 
@@ -12,9 +11,7 @@ photos via un lien ou un QR Code.
 
 ## Base SQL Server
 
-Le fichier `database/QR_COLLECT.sql` recrée la base `QRCOLLECT` et supprime
-irréversiblement son contenu actuel. Ne l’exécutez pas sur une base qui contient
-des données à conserver.
+Le fichier `database/QR_COLLECT.sql` recrée la base `QRCOLLECT` et supprime irréversiblement son contenu actuel. Ne l’exécutez pas sur une base qui contient des données à conserver.
 
 Pour une base existante, appliquez `database/MIGRATION_RECYCLE.sql` : cette
 migration ajoute les colonnes de suppression logique et leur index sans
@@ -64,6 +61,18 @@ d’une session d’inscription.
 
 ## Frontend
 
+Le thème global (`green`, `light`, `dark`, `midnight`, `black` ou `floral`) est
+stocké dans `QC_APP_CONFIG`. Si la configuration n’existe pas encore, l’API
+initialise le thème clair. Seul un administrateur authentifié peut le modifier
+depuis `/admin`. Les deux interfaces chargent la valeur serveur avant leur
+affichage et la resynchronisent toutes les cinq secondes; le thème n’est pas
+stocké dans `localStorage`.
+Au redémarrage de l’API, une base existante migre automatiquement la contrainte
+des thèmes autorisés sans remplacer le thème déjà enregistré.
+
+Chaque inscription peut contenir jusqu’à quatre photos, de 5 Mo maximum chacune.
+Les formats acceptés restent JPG, PNG et WebP.
+
 Dans un autre terminal :
 
 ```powershell
@@ -84,6 +93,23 @@ la même origine que la page afin que les liens ngrok ne ciblent pas le
 `localhost` de chaque visiteur. `VITE_API_URL` peut remplacer cette adresse
 relative uniquement si l’API dispose d’une URL accessible par les navigateurs.
 
+### Récupération d’accès
+
+Le participant saisit son téléphone puis valide sa demande depuis l’interface
+publique. La demande génère automatiquement une ligne dans **Récupération
+d’accès** avec le nom, le prénom, le téléphone et le code temporaire à 6 chiffres.
+Après vérification de son identité par un moyen indépendant, l’administrateur
+remet directement le code au titulaire. Le code expire après 10 minutes, est à
+usage unique et autorise au maximum trois essais. Après trois échecs, la
+récupération est bloquée pendant cinq minutes. Un nouveau code ne peut être
+émis qu’après une minute. Le numéro de téléphone seul ne permet pas de consulter
+ou modifier un compte.
+
+Après vérification du code, le participant reçoit une session HTTP-only de
+12 heures. Les tables de récupération et de session sont créées au démarrage
+de l’API pour une base existante; elles figurent aussi dans
+`database/QR_COLLECT.sql` pour une nouvelle installation.
+
 Les suppressions d’inscriptions sont logiques. Les textes et les métadonnées
 restent dans SQL; les photos et miniatures sont déplacées vers `backend/RECYCLE/`
 (ou le volume `qrcollect_recycle` avec Docker Compose) jusqu’à restauration.
@@ -96,3 +122,43 @@ Le mot de passe administrateur et la clé de signature doivent être configurés
 avec `QRCOLLECT_ADMIN_PASSWORD` et `QRCOLLECT_TOKEN_SECRET` avant tout
 déploiement. Les valeurs de développement par défaut ne sont pas adaptées à la
 production.
+
+Connaitre le port utiliser par le terminal ou powershell
+
+```powershell
+Get-NetTCPConnection -State Listen |
+Select-Object LocalAddress, LocalPort, State, OwningProcess,
+@{Name="Application";Expression={(Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName}} |
+Format-Table -AutoSize
+```
+
+Activation de Terminal 1 - API
+
+```powershell
+cd E:\web\QRCOLLECT\backend
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Activation Terminal 2 - Interface
+
+```powershell
+cd E:\web\QRCOLLECT\frontend
+npm run dev
+```
+
+Pour publier les modifications du frontend sur IIS, lancez une seule de ces
+commandes, selon le dossier courant :
+
+```powershell
+# Depuis la racine du dépôt
+npm --prefix frontend run build
+
+# Ou depuis le dossier frontend
+cd frontend
+npm run build
+```
+
+Il n'est pas nécessaire d'exécuter les deux. En développement, `npm run dev`
+met les changements du frontend à jour automatiquement; aucun build n'est
+nécessaire. Après un build de production, déployez le contenu de `frontend/dist`
+sur IIS.

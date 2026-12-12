@@ -15,6 +15,8 @@ packages/
 App_Data/
 *.log
 *.txt
+!backend/requirements.txt
+!backend/requirements-test.txt
 
 # Fichiers temporaires
 *.tmp
@@ -36,3 +38,14 @@ Thumbs.db
 *.config.local
 web.config.local
 web.config
+conn.config
+conn-*.config
+.env
+
+# QR COLLECT
+backend/qrcollect.db
+backend/storage/
+backend/RECYCLE/
+backend/**/__pycache__/
+frontend/node_modules/
+frontend/dist/

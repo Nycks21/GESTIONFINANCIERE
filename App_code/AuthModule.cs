@@ -62,6 +62,9 @@ public class AuthModule : IHttpModule
             if (IsConfigurationPath(path))
                 return;
 
+            if (IsQrCollectPath(path))
+                return;
+
             DatabaseHealth databaseHealth = DatabaseConnectionHelper.GetCachedHealth();
             if (!databaseHealth.IsConnected)
             {
@@ -156,6 +159,14 @@ public class AuthModule : IHttpModule
         return page == "configurationbdd" || page == "configurationbdd.aspx";
     }
 
+    private static bool IsQrCollectPath(string path)
+    {
+        return path == "/" || path == "/admin" || path == "/admin/" ||
+               path.StartsWith("/evenement/", StringComparison.Ordinal) ||
+               path == "/api" || path.StartsWith("/api/", StringComparison.Ordinal) ||
+               path == "/storage" || path.StartsWith("/storage/", StringComparison.Ordinal);
+    }
+
     private static bool IsLoginPath(string path)
     {
         if (String.IsNullOrEmpty(path)) return false;
@@ -181,7 +192,7 @@ public class AuthModule : IHttpModule
     {
         if (ctx.Response.IsRequestBeingRedirected) return; // sécurité anti-double redirect
 
-        string target = VirtualPathUtility.ToAbsolute("~/auth/Login.aspx")
+        string target = VirtualPathUtility.ToAbsolute("~/admin")
                         + "?msg=session_expired";
 
         ctx.Response.Redirect(target, false);
