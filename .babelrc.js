@@ -1,4 +1,4 @@
-module.exports = {
+module.exportss = {
   presets: [
     [
       '@babel/preset-env',
