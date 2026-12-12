@@ -44,9 +44,7 @@ protected void Page_Load(object sender, EventArgs e)
         // ────────────────────────────────────────────────────────
         // Chaîne de connexion
         // ────────────────────────────────────────────────────────
-        string connStr = ConfigurationManager
-            .ConnectionStrings["MaConnexion"]
-            .ConnectionString;
+        string connStr = DatabaseConnectionHelper.ConnectionString;
 
         if (string.IsNullOrEmpty(connStr))
         {

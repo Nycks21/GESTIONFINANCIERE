@@ -71,8 +71,7 @@ WHERE j.CATEGORIE_JOURNAL = 1         -- ⭐ journaux OD uniquement
       > ISNULL((SELECT SUM(LT.MONTANT) FROM LETTRAGE LT WHERE LT.LIGNE_ID = l.ID),0)
 ORDER BY e.DATE_PIECE DESC, e.NUMERO DESC";
 
-        using (var cn = new SqlConnection(System.Configuration.ConfigurationManager
-                    .ConnectionStrings["DefaultConnection"].ConnectionString))
+        using (var cn = new SqlConnection(DatabaseConnectionHelper.ConnectionString))
         using (var cmd = new SqlCommand(sql, cn))
         {
             cmd.Parameters.AddWithValue("@compteId", compteId);

@@ -2,8 +2,14 @@ using System;
 using System.Configuration;
 using System.Data;
 using System.Data.SqlClient;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Web;
 using System.Web.Caching;
+using System.Xml;
 
 public enum DatabaseConnectionStatus
 {
@@ -11,7 +17,9 @@ public enum DatabaseConnectionStatus
     MissingConfiguration,
     InvalidConfiguration,
     Unavailable,
-    IncompatibleSchema
+    AccessDenied,
+    IncompatibleSchema,
+    SecureStorageUnavailable
 }
 
 public sealed class DatabaseHealth
@@ -31,6 +39,9 @@ public sealed class DatabaseHealth
 
 public static class DatabaseConnectionHelper
 {
+    private const string ProtectedPasswordPrefix = "dpapi:";
+    private static readonly byte[] PasswordEntropy =
+        Encoding.UTF8.GetBytes("GESTIONFINANCIERE connectionStrings v1");
     private static readonly object HealthLock = new object();
     private static readonly string[] RequiredTables = new[]
     {
@@ -42,8 +53,7 @@ public static class DatabaseConnectionHelper
     {
         get
         {
-            ConnectionStringSettings setting = ConfigurationManager.ConnectionStrings["MaConnexion"];
-            return setting == null ? String.Empty : setting.ConnectionString;
+            return ReadConnectionString("MaConnexion");
         }
     }
 
@@ -51,10 +61,9 @@ public static class DatabaseConnectionHelper
     {
         get
         {
-            ConnectionStringSettings masterSetting =
-                ConfigurationManager.ConnectionStrings["MasterConnection"];
-            if (masterSetting != null && !String.IsNullOrWhiteSpace(masterSetting.ConnectionString))
-                return masterSetting.ConnectionString;
+            string masterConnectionString = ReadConnectionString("MasterConnection");
+            if (!String.IsNullOrWhiteSpace(masterConnectionString))
+                return masterConnectionString;
 
             string connectionString = ConnectionString;
             if (String.IsNullOrWhiteSpace(connectionString))
@@ -65,9 +74,158 @@ public static class DatabaseConnectionHelper
         }
     }
 
+    public static string ProtectConnectionStringForStorage(string connectionString)
+    {
+        SqlConnectionStringBuilder builder = new SqlConnectionStringBuilder(connectionString);
+        if (builder.IntegratedSecurity || String.IsNullOrEmpty(builder.Password) ||
+            builder.Password.StartsWith(ProtectedPasswordPrefix, StringComparison.Ordinal))
+            return builder.ConnectionString;
+
+        byte[] password = Encoding.UTF8.GetBytes(builder.Password);
+        byte[] protectedPassword = null;
+        try
+        {
+            protectedPassword = TransformPassword(password, true);
+            builder.Password = ProtectedPasswordPrefix + Convert.ToBase64String(protectedPassword);
+            return builder.ConnectionString;
+        }
+        finally
+        {
+            Array.Clear(password, 0, password.Length);
+            if (protectedPassword != null)
+                Array.Clear(protectedPassword, 0, protectedPassword.Length);
+        }
+    }
+
+    private static byte[] TransformPassword(byte[] password, bool protect)
+    {
+        string securityAssemblyPath = Path.Combine(
+            RuntimeEnvironment.GetRuntimeDirectory(), "System.Security.dll");
+        Assembly securityAssembly = Assembly.LoadFrom(securityAssemblyPath);
+        Type protectedDataType = securityAssembly.GetType(
+            "System.Security.Cryptography.ProtectedData", true);
+        Type scopeType = securityAssembly.GetType(
+            "System.Security.Cryptography.DataProtectionScope", true);
+        MethodInfo transform = protectedDataType.GetMethod(
+            protect ? "Protect" : "Unprotect",
+            new[] { typeof(byte[]), typeof(byte[]), scopeType });
+        if (transform == null)
+            throw new InvalidOperationException("Windows DPAPI is unavailable.");
+
+        try
+        {
+            return (byte[])transform.Invoke(null, new[]
+            {
+                (object)password,
+                PasswordEntropy,
+                Enum.Parse(scopeType, "CurrentUser")
+            });
+        }
+        catch (TargetInvocationException exception)
+        {
+            CryptographicException cryptographicException =
+                exception.InnerException as CryptographicException;
+            if (cryptographicException != null)
+                throw cryptographicException;
+            throw new CryptographicException("Windows DPAPI could not process the SQL password.",
+                exception.InnerException ?? exception);
+        }
+    }
+
+    private static string ReadConnectionString(string name)
+    {
+        string storedConnectionString = ReadStoredConnectionString(name);
+        if (String.IsNullOrWhiteSpace(storedConnectionString))
+            return String.Empty;
+
+        SqlConnectionStringBuilder builder = new SqlConnectionStringBuilder(storedConnectionString);
+        if (!builder.Password.StartsWith(ProtectedPasswordPrefix, StringComparison.Ordinal))
+            return builder.ConnectionString;
+
+        byte[] protectedPassword = Convert.FromBase64String(
+            builder.Password.Substring(ProtectedPasswordPrefix.Length));
+        byte[] password = null;
+        try
+        {
+            password = TransformPassword(protectedPassword, false);
+            builder.Password = Encoding.UTF8.GetString(password);
+            return builder.ConnectionString;
+        }
+        finally
+        {
+            Array.Clear(protectedPassword, 0, protectedPassword.Length);
+            if (password != null)
+                Array.Clear(password, 0, password.Length);
+        }
+    }
+
+    internal static string ReadStoredConnectionString(string name)
+    {
+        HttpContext context = HttpContext.Current;
+        string path = context == null
+            ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "conn.config")
+            : context.Server.MapPath("~/conn.config");
+        if (!File.Exists(path))
+            return String.Empty;
+
+        XmlDocument document = new XmlDocument();
+        document.XmlResolver = null;
+        try
+        {
+            document.Load(path);
+        }
+        catch (XmlException exception)
+        {
+            throw new ConfigurationErrorsException("conn.config contient un XML invalide.", exception);
+        }
+        XmlNodeList entries = document.SelectNodes("/connectionStrings/add");
+        foreach (XmlNode entry in entries)
+        {
+            XmlAttribute entryName = entry.Attributes == null ? null : entry.Attributes["name"];
+            XmlAttribute value = entry.Attributes == null ? null : entry.Attributes["connectionString"];
+            if (entryName != null && value != null &&
+                String.Equals(entryName.Value, name, StringComparison.Ordinal))
+                return value.Value;
+        }
+        return String.Empty;
+    }
+
     public static DatabaseHealth CheckCurrentConnection()
     {
-        string connectionString = ConnectionString;
+        string connectionString;
+        try
+        {
+            connectionString = ConnectionString;
+        }
+        catch (ConfigurationErrorsException)
+        {
+            return new DatabaseHealth(DatabaseConnectionStatus.SecureStorageUnavailable);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return new DatabaseHealth(DatabaseConnectionStatus.SecureStorageUnavailable);
+        }
+        catch (System.Security.SecurityException)
+        {
+            return new DatabaseHealth(DatabaseConnectionStatus.SecureStorageUnavailable);
+        }
+        catch (IOException)
+        {
+            return new DatabaseHealth(DatabaseConnectionStatus.SecureStorageUnavailable);
+        }
+        catch (CryptographicException)
+        {
+            return new DatabaseHealth(DatabaseConnectionStatus.SecureStorageUnavailable);
+        }
+        catch (FormatException)
+        {
+            return new DatabaseHealth(DatabaseConnectionStatus.SecureStorageUnavailable);
+        }
+        catch (ArgumentException)
+        {
+            return new DatabaseHealth(DatabaseConnectionStatus.InvalidConfiguration);
+        }
+
         if (String.IsNullOrWhiteSpace(connectionString))
             return new DatabaseHealth(DatabaseConnectionStatus.MissingConfiguration);
 
@@ -86,7 +244,16 @@ public static class DatabaseConnectionHelper
             using (SqlConnection connection = new SqlConnection(builder.ConnectionString))
             {
                 connection.Open();
-                if (!HasRequiredSchema(connection))
+                bool hasRequiredSchema;
+                try
+                {
+                    hasRequiredSchema = HasRequiredSchema(connection);
+                }
+                catch (SqlException)
+                {
+                    return new DatabaseHealth(DatabaseConnectionStatus.IncompatibleSchema);
+                }
+                if (!hasRequiredSchema)
                     return new DatabaseHealth(DatabaseConnectionStatus.IncompatibleSchema);
             }
             return new DatabaseHealth(DatabaseConnectionStatus.Connected);
@@ -101,9 +268,13 @@ public static class DatabaseConnectionHelper
         }
         catch (SqlException exception)
         {
+            foreach (SqlError error in exception.Errors)
+                if (error.Number == 18456 || error.Number == 4060 || error.Number == 916)
+                    return new DatabaseHealth(DatabaseConnectionStatus.AccessDenied);
+
             return IsConnectionFailure(exception)
                 ? new DatabaseHealth(DatabaseConnectionStatus.Unavailable)
-                : new DatabaseHealth(DatabaseConnectionStatus.Connected);
+                : new DatabaseHealth(DatabaseConnectionStatus.InvalidConfiguration);
         }
     }
 

@@ -1,14 +1,22 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Data.SqlClient;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Web;
 using System.Web.UI;
+using System.Web.UI.WebControls;
 
 public partial class ConfigurationBDD : Page
 {
+    private const string ExistingConnectionKey = "DATABASE_SETUP_EXISTING_CONNECTION";
+    private const string ExistingDatabasesKey = "DATABASE_SETUP_EXISTING_DATABASES";
+    private const string ExistingDatabasesFingerprintKey = "DATABASE_SETUP_EXISTING_DATABASES_FINGERPRINT";
+    private const string TestedExistingConnectionKey = "DATABASE_SETUP_TESTED_EXISTING_CONNECTION";
+    private const string NewConnectionKey = "DATABASE_SETUP_NEW_CONNECTION";
     private const string TestedNewConnectionKey = "DATABASE_SETUP_TESTED_CONNECTION";
+    private const string CreatedNewDatabaseKey = "DATABASE_SETUP_CREATED_NEW_DATABASE";
     private static readonly object RateLock = new object();
     private static readonly Dictionary<string, RateState> RateLimits =
         new Dictionary<string, RateState>(StringComparer.Ordinal);
@@ -17,7 +25,10 @@ public partial class ConfigurationBDD : Page
     private string submittedExistingPassword = String.Empty;
     private string submittedNewUsername = String.Empty;
     private string submittedNewPassword = String.Empty;
-    private string submittedAdminPassword = String.Empty;
+    private bool submittedExistingConnectionChanged;
+    private bool submittedExistingDatabaseChanged;
+    private bool submittedNewConnectionChanged;
+    private bool submittedNewDatabaseChanged;
 
     private sealed class RateState
     {
@@ -37,7 +48,6 @@ public partial class ConfigurationBDD : Page
         Response.AppendHeader("X-Content-Type-Options", "nosniff");
         Response.AppendHeader("X-Frame-Options", "DENY");
         Response.AppendHeader("Referrer-Policy", "same-origin");
-
         if (!IsPostBack)
             hfCsrf.Value = CreateCsrfToken();
         else
@@ -47,12 +57,12 @@ public partial class ConfigurationBDD : Page
             submittedExistingPassword = txtPassword.Text;
             submittedNewUsername = txtNewUsername.Text;
             submittedNewPassword = txtNewPassword.Text;
-            submittedAdminPassword = txtAdminPassword.Text;
-            txtUsername.Text = String.Empty;
+            submittedExistingConnectionChanged = hfExistingConnectionChanged.Value == "1";
+            submittedExistingDatabaseChanged = hfExistingDatabaseChanged.Value == "1";
+            submittedNewConnectionChanged = hfNewConnectionChanged.Value == "1";
+            submittedNewDatabaseChanged = hfNewDatabaseChanged.Value == "1";
             txtPassword.Text = String.Empty;
-            txtNewUsername.Text = String.Empty;
             txtNewPassword.Text = String.Empty;
-            txtAdminPassword.Text = String.Empty;
         }
 
         if (!AuthHelper.GetLicenceInfo().IsValid)
@@ -71,7 +81,7 @@ public partial class ConfigurationBDD : Page
                 Context.ApplicationInstance.CompleteRequest();
                 return;
             }
-            ShowSetup(health);
+            ShowSetup();
             return;
         }
 
@@ -83,20 +93,30 @@ public partial class ConfigurationBDD : Page
             return;
         }
 
-        ShowSetup(health);
+        ShowSetup();
     }
 
     protected void btnShowExisting_Click(object sender, EventArgs e)
     {
         if (!CanConfigure()) return;
+        ClearExistingProgress(true);
+        ClearNewProgress(true);
+        txtServer.Text = String.Empty;
+        txtUsername.Text = String.Empty;
+        txtPassword.Text = String.Empty;
         pnlExisting.Visible = true;
         pnlNew.Visible = false;
         lblMessage.Text = String.Empty;
+        UpdateSqlCredentialVisibility();
     }
 
     protected void btnShowNew_Click(object sender, EventArgs e)
     {
         if (!CanConfigure()) return;
+        ClearExistingProgress(true);
+        ClearNewProgress(true);
+        txtNewServer.Text = String.Empty;
+        txtNewDatabase.Text = String.Empty;
         pnlNew.Visible = true;
         pnlExisting.Visible = false;
         lblMessage.Text = String.Empty;
@@ -105,131 +125,371 @@ public partial class ConfigurationBDD : Page
     protected void ddlAuthentication_SelectedIndexChanged(object sender, EventArgs e)
     {
         if (!CanConfigure()) return;
+        ClearExistingProgress(true);
         UpdateSqlCredentialVisibility();
+    }
+
+    protected void btnLoadConfiguredDatabases_Click(object sender, EventArgs e)
+    {
+        if (!CanConfigure() || !pnlExisting.Visible ||
+            !AllowOperation("load_configured_databases")) return;
+        try
+        {
+            string connectionString = BuildExistingConnectionString("master", !submittedExistingConnectionChanged);
+            Session[ExistingConnectionKey] = connectionString;
+            List<string> databases;
+            DatabaseSetupResult result =
+                DatabaseConfigurationService.ListAccessibleDatabases(connectionString, out databases);
+            ClearExistingProgress(false);
+            if (result.Success)
+            {
+                Session[ExistingDatabasesKey] = databases;
+                Session[ExistingDatabasesFingerprintKey] = HashConnectionString(connectionString, String.Empty);
+                BindExistingDatabaseOptions(databases);
+                pnlExistingDatabases.Visible = true;
+                btnTestExisting.Visible = databases.Count > 0;
+            }
+            else
+            {
+                BindExistingDatabaseOptions(new List<string>());
+                pnlExistingDatabases.Visible = false;
+                btnTestExisting.Visible = false;
+            }
+            pnlExisting.Visible = true;
+            pnlNew.Visible = false;
+            hfExistingConnectionChanged.Value = "0";
+            hfExistingDatabaseChanged.Value = "0";
+            txtPassword.Text = String.Empty;
+            SetMessage(result.Message, result.Success
+                ? (databases.Count == 0 ? "warning" : "success")
+                : "error");
+            LogOperation(result.Success ? "existing_database_list_loaded" : "existing_database_list_failed");
+        }
+        catch (ArgumentException exception)
+        {
+            ClearExistingProgress(true);
+            BindExistingDatabaseOptions(new List<string>());
+            SetMessage(exception.Message, "error");
+        }
     }
 
     protected void btnTestExisting_Click(object sender, EventArgs e)
     {
-        if (!CanConfigure() || !AllowOperation("test_existing")) return;
+        if (!CanConfigure() || !pnlExisting.Visible || !pnlExistingDatabases.Visible ||
+            !AllowOperation("test_existing")) return;
+        if (submittedExistingConnectionChanged)
+        {
+            ClearExistingProgress(true);
+            SetMessage("Les paramètres de connexion ont changé. Affichez à nouveau les bases accessibles avant de poursuivre.", "warning");
+            return;
+        }
         try
         {
-            string connectionString = BuildExistingConnectionString();
+            string masterConnectionString = BuildExistingConnectionString("master", true);
+            if (!IsExistingDatabaseListCurrent(masterConnectionString))
+            {
+                ClearExistingProgress(true);
+                SetMessage("La liste des bases n’est plus valide pour ces paramètres. Affichez à nouveau les bases accessibles.", "warning");
+                return;
+            }
+
+            string databaseName = ddlExistingDatabases.SelectedValue;
+            if (!IsListedExistingDatabase(databaseName))
+            {
+                btnSaveExisting.Visible = false;
+                Session.Remove(TestedExistingConnectionKey);
+                SetMessage("Sélectionnez une base dans la liste des bases accessibles.", "warning");
+                return;
+            }
+
+            string connectionString = BuildExistingConnectionString(databaseName, true);
             DatabaseSetupResult result = DatabaseConfigurationService.TestConnection(connectionString, true);
+            Session[TestedExistingConnectionKey] = result.Success
+                ? HashConnectionString(connectionString, databaseName)
+                : null;
+            btnSaveExisting.Visible = result.Success;
+            hfExistingDatabaseChanged.Value = "0";
             SetMessage(result.Message, result.Success ? "success" : "error");
             LogOperation(result.Success ? "existing_connection_test_succeeded" : "existing_connection_test_failed");
         }
         catch (ArgumentException exception)
         {
+            btnSaveExisting.Visible = false;
+            Session.Remove(TestedExistingConnectionKey);
             SetMessage(exception.Message, "error");
-        }
-        finally
-        {
-            txtUsername.Text = String.Empty;
-            txtPassword.Text = String.Empty;
         }
     }
 
     protected void btnSaveExisting_Click(object sender, EventArgs e)
     {
-        if (!CanConfigure() || !AllowOperation("save_existing")) return;
+        if (!CanConfigure() || !pnlExisting.Visible || !pnlExistingDatabases.Visible ||
+            !AllowOperation("save_existing")) return;
+        if (submittedExistingConnectionChanged || submittedExistingDatabaseChanged)
+        {
+            ClearExistingProgress(submittedExistingConnectionChanged);
+            SetMessage("Les paramètres de connexion ou la base sélectionnée ont changé. Refaites le test avant l’enregistrement.", "warning");
+            return;
+        }
         try
         {
+            string databaseName = ddlExistingDatabases.SelectedValue;
+            string connectionString = BuildExistingConnectionString(databaseName, true);
+            if (!IsExistingDatabaseListCurrent(BuildExistingConnectionString("master", true)) ||
+                !IsListedExistingDatabase(databaseName) ||
+                !String.Equals(Session[TestedExistingConnectionKey] as string,
+                    HashConnectionString(connectionString, databaseName), StringComparison.Ordinal))
+            {
+                btnSaveExisting.Visible = false;
+                Session.Remove(TestedExistingConnectionKey);
+                SetMessage("La configuration n’a pas été testée avec succès pour cette base et ces paramètres. Refaites le test.", "warning");
+                return;
+            }
+
+            DatabaseSetupResult finalTest = DatabaseConfigurationService.TestConnection(connectionString, true);
+            if (!finalTest.Success)
+            {
+                btnSaveExisting.Visible = false;
+                Session.Remove(TestedExistingConnectionKey);
+                SetMessage(finalTest.Message, "error");
+                LogOperation("existing_connection_final_test_failed");
+                return;
+            }
+
             DatabaseSetupResult result =
-                DatabaseConfigurationService.SaveExistingConnection(BuildExistingConnectionString());
+                DatabaseConfigurationService.SaveExistingConnection(connectionString);
             SetMessage(result.Message, result.Success ? "success" : "error");
             LogOperation(result.Success ? "existing_connection_saved" : "existing_connection_save_failed");
             if (result.Success)
-                RedirectToLogin();
+            {
+                ClearExistingProgress(true);
+                btnTestExisting.Visible = false;
+                btnSaveExisting.Visible = false;
+                hfReloadAfterConfigurationSave.Value = "1";
+            }
         }
         catch (ArgumentException exception)
         {
+            btnSaveExisting.Visible = false;
+            Session.Remove(TestedExistingConnectionKey);
             SetMessage(exception.Message, "error");
-        }
-        finally
-        {
-            txtUsername.Text = String.Empty;
-            txtPassword.Text = String.Empty;
         }
     }
 
     protected void btnTestNew_Click(object sender, EventArgs e)
     {
-        if (!CanConfigure() || !AllowOperation("test_new")) return;
+        if (!CanConfigure() || !pnlNew.Visible || !AllowOperation("test_new")) return;
         try
         {
-            string connectionString = BuildNewConnectionString();
+            string connectionString =
+                BuildNewConnectionString("master", !submittedNewConnectionChanged);
             DatabaseSetupResult result =
-                DatabaseConfigurationService.TestServer(connectionString, txtNewDatabase.Text.Trim());
-            Session[TestedNewConnectionKey] = result.Success
-                ? HashConnectionString(connectionString, txtNewDatabase.Text.Trim())
-                : null;
+                DatabaseConfigurationService.TestServerConnection(connectionString);
+            if (result.Success)
+            {
+                Session[NewConnectionKey] = connectionString;
+                Session[TestedNewConnectionKey] = HashConnectionString(connectionString, "master");
+                Session.Remove(CreatedNewDatabaseKey);
+                SetNewServerTestedState();
+            }
+            else
+            {
+                ClearNewProgress(true);
+            }
             SetMessage(result.Message, result.Success ? "success" : "error");
             LogOperation(result.Success ? "new_database_test_succeeded" : "new_database_test_failed");
         }
         catch (ArgumentException exception)
         {
-            Session.Remove(TestedNewConnectionKey);
+            ClearNewProgress(true);
             SetMessage(exception.Message, "error");
         }
         finally
         {
-            txtNewUsername.Text = String.Empty;
             txtNewPassword.Text = String.Empty;
         }
     }
 
     protected void btnCreateNew_Click(object sender, EventArgs e)
     {
-        if (!CanConfigure() || !AllowOperation("create_database")) return;
-        if (!chkConfirmCreate.Checked)
+        if (!CanConfigure() || !pnlNew.Visible || !AllowOperation("create_database")) return;
+        if (submittedNewConnectionChanged)
         {
-            SetMessage("Cochez la confirmation avant de créer la base.", "warning");
+            ClearNewProgress(true);
+            SetMessage("Les paramètres ont changé. Testez à nouveau le serveur avant de créer la base.", "warning");
             return;
         }
         try
         {
-            string connectionString = BuildNewConnectionString();
+            string masterConnectionString = BuildNewConnectionString("master", true);
             string databaseName = txtNewDatabase.Text.Trim();
             string testedHash = Session[TestedNewConnectionKey] as string;
             if (String.IsNullOrEmpty(testedHash) ||
-                !FixedTimeTokenEquals(testedHash, HashConnectionString(connectionString, databaseName)))
+                !FixedTimeTokenEquals(testedHash, HashConnectionString(masterConnectionString, "master")))
             {
-                SetMessage("Testez le serveur avec ces paramètres avant de confirmer la création.", "warning");
+                ClearNewProgress(true);
+                SetMessage("Testez le serveur avec ces paramètres avant de créer la base.", "warning");
                 return;
             }
 
-            DatabaseSetupResult result = DatabaseConfigurationService.CreateAndInitialize(
-                connectionString, databaseName, txtAdminUsername.Text, txtAdminName.Text,
-                txtAdminEmail.Text, submittedAdminPassword);
+            string connectionString = BuildNewConnectionString(databaseName, true);
+            Session.Remove(CreatedNewDatabaseKey);
+            DatabaseSetupResult result =
+                DatabaseConfigurationService.CreateAndInitialize(connectionString, databaseName);
             SetMessage(result.Message, result.Success ? "success" : "error");
             LogOperation(result.Success ? "new_database_created" : "new_database_creation_failed");
-            Session.Remove(TestedNewConnectionKey);
             if (result.Success)
-                RedirectToLogin();
+            {
+                Session[CreatedNewDatabaseKey] =
+                    HashConnectionString(connectionString, databaseName);
+                SetNewDatabaseCreatedState();
+            }
+            else
+            {
+                Session.Remove(CreatedNewDatabaseKey);
+                SetNewServerTestedState();
+            }
         }
         catch (ArgumentException exception)
         {
+            Session.Remove(CreatedNewDatabaseKey);
+            SetNewServerTestedState();
             SetMessage(exception.Message, "error");
         }
         finally
         {
-            txtNewUsername.Text = String.Empty;
             txtNewPassword.Text = String.Empty;
-            txtAdminPassword.Text = String.Empty;
         }
     }
 
-    private void ShowSetup(DatabaseHealth health)
+    protected void btnSaveNew_Click(object sender, EventArgs e)
+    {
+        if (!CanConfigure() || !pnlNew.Visible || !AllowOperation("save_new")) return;
+        if (submittedNewConnectionChanged || submittedNewDatabaseChanged)
+        {
+            ClearNewProgress(submittedNewConnectionChanged);
+            SetMessage("Les paramètres ont changé. Recommencez les étapes de validation avant l’enregistrement.", "warning");
+            return;
+        }
+        if (!chkConfirmCreate.Checked)
+        {
+            SetMessage("Confirmez la création et l’initialisation avant d’enregistrer la configuration.", "warning");
+            return;
+        }
+
+        try
+        {
+            string databaseName = txtNewDatabase.Text.Trim();
+            string masterConnectionString = BuildNewConnectionString("master", true);
+            string connectionString = BuildNewConnectionString(databaseName, true);
+            string testedHash = Session[TestedNewConnectionKey] as string;
+            string createdHash = Session[CreatedNewDatabaseKey] as string;
+            if (String.IsNullOrEmpty(testedHash) ||
+                !FixedTimeTokenEquals(testedHash, HashConnectionString(masterConnectionString, "master")) ||
+                String.IsNullOrEmpty(createdHash) ||
+                !FixedTimeTokenEquals(createdHash, HashConnectionString(connectionString, databaseName)))
+            {
+                Session.Remove(CreatedNewDatabaseKey);
+                SetNewServerTestedState();
+                SetMessage("Cette base n’a pas été créée et initialisée avec succès pour ces paramètres. Recommencez les étapes avant l’enregistrement.", "warning");
+                return;
+            }
+
+            DatabaseSetupResult finalTest =
+                DatabaseConfigurationService.TestConnection(connectionString, true);
+            if (!finalTest.Success)
+            {
+                Session.Remove(CreatedNewDatabaseKey);
+                SetNewServerTestedState();
+                SetMessage(finalTest.Message, "error");
+                LogOperation("new_database_final_test_failed");
+                return;
+            }
+
+            DatabaseSetupResult result =
+                DatabaseConfigurationService.SaveExistingConnection(connectionString);
+            SetMessage(result.Success
+                ? "La configuration de la nouvelle base a été enregistrée."
+                : result.Message, result.Success ? "success" : "error");
+            LogOperation(result.Success ? "new_database_configuration_saved" : "new_database_configuration_save_failed");
+            if (result.Success)
+            {
+                ClearNewProgress(true);
+                hfReloadAfterConfigurationSave.Value = "1";
+            }
+        }
+        catch (ArgumentException exception)
+        {
+            Session.Remove(CreatedNewDatabaseKey);
+            SetNewServerTestedState();
+            SetMessage(exception.Message, "error");
+        }
+        finally
+        {
+            txtNewPassword.Text = String.Empty;
+        }
+    }
+
+    private void ShowSetup()
     {
         pnlSetup.Visible = true;
-        litStatus.Text = HttpUtility.HtmlEncode(GetStatusMessage(health.Status));
-        lnkCancel.Visible = health.IsConnected;
         if (!IsPostBack)
         {
             pnlExisting.Visible = false;
             pnlNew.Visible = false;
+            pnlExistingDatabases.Visible = false;
+            btnTestExisting.Visible = false;
+            btnSaveExisting.Visible = false;
+            SetNewInitialState();
         }
         UpdateSqlCredentialVisibility();
+    }
+
+    private void SetNewInitialState()
+    {
+        pnlNewDatabaseStep.Style["display"] = "none";
+        pnlNewConfirmationStep.Style["display"] = "none";
+        btnTestNew.Style.Remove("display");
+        btnCreateNew.Style["display"] = "none";
+        btnSaveNew.Style["display"] = "none";
+        txtNewDatabase.Enabled = true;
+        chkConfirmCreate.Checked = false;
+        hfNewConnectionChanged.Value = "0";
+        hfNewDatabaseChanged.Value = "0";
+    }
+
+    private void SetNewServerTestedState()
+    {
+        pnlNewDatabaseStep.Style.Remove("display");
+        pnlNewConfirmationStep.Style["display"] = "none";
+        btnTestNew.Style["display"] = "none";
+        btnCreateNew.Style.Remove("display");
+        btnSaveNew.Style["display"] = "none";
+        txtNewDatabase.Enabled = true;
+        chkConfirmCreate.Checked = false;
+        hfNewConnectionChanged.Value = "0";
+        hfNewDatabaseChanged.Value = "0";
+    }
+
+    private void SetNewDatabaseCreatedState()
+    {
+        pnlNewDatabaseStep.Style.Remove("display");
+        pnlNewConfirmationStep.Style.Remove("display");
+        btnTestNew.Style["display"] = "none";
+        btnCreateNew.Style["display"] = "none";
+        btnSaveNew.Style.Remove("display");
+        txtNewDatabase.Enabled = false;
+        chkConfirmCreate.Checked = false;
+        hfNewConnectionChanged.Value = "0";
+        hfNewDatabaseChanged.Value = "0";
+    }
+
+    private void ClearNewProgress(bool clearConnection)
+    {
+        if (clearConnection)
+            Session.Remove(NewConnectionKey);
+        Session.Remove(TestedNewConnectionKey);
+        Session.Remove(CreatedNewDatabaseKey);
+        SetNewInitialState();
     }
 
     private void ShowLicenseError()
@@ -240,21 +500,6 @@ public partial class ConfigurationBDD : Page
         litLicenseError.Text = HttpUtility.HtmlEncode(licence.IsExpired
             ? "La licence de l’application a expiré. La configuration de la base reste indisponible jusqu’au rétablissement de la licence."
             : "La licence de l’application est absente ou invalide. La configuration de la base n’est pas autorisée.");
-    }
-
-    private string GetStatusMessage(DatabaseConnectionStatus status)
-    {
-        switch (status)
-        {
-            case DatabaseConnectionStatus.MissingConfiguration:
-                return "Aucune chaîne de connexion n’est configurée.";
-            case DatabaseConnectionStatus.InvalidConfiguration:
-                return "La configuration de connexion SQL Server est incomplète ou invalide.";
-            case DatabaseConnectionStatus.IncompatibleSchema:
-                return "Le serveur répond, mais le schéma de la base n’est pas compatible.";
-            default:
-                return "Le serveur SQL Server est inaccessible ou la connexion a échoué.";
-        }
     }
 
     private bool CanConfigure()
@@ -309,20 +554,107 @@ public partial class ConfigurationBDD : Page
         }
     }
 
-    private string BuildExistingConnectionString()
+    private string BuildExistingConnectionString(string databaseName, bool allowStoredCredentials)
     {
+        string authentication = ddlAuthentication.SelectedValue;
+        if (authentication != "sql" && authentication != "windows")
+            throw new ArgumentException("Sélectionnez un mode d’authentification.");
+
+        bool integratedSecurity = authentication == "windows";
+        string username = submittedExistingUsername;
+        string password = submittedExistingPassword;
+        if (!integratedSecurity && allowStoredCredentials &&
+            String.IsNullOrEmpty(password))
+        {
+            string storedConnectionString = Session[ExistingConnectionKey] as string;
+            if (!String.IsNullOrEmpty(storedConnectionString))
+            {
+                SqlConnectionStringBuilder stored = new SqlConnectionStringBuilder(storedConnectionString);
+                bool matchingServer = String.Equals(stored.DataSource, txtServer.Text.Trim(),
+                    StringComparison.OrdinalIgnoreCase);
+                bool matchingUser = String.IsNullOrWhiteSpace(username) ||
+                    String.Equals(stored.UserID, username.Trim(), StringComparison.Ordinal);
+                if (!stored.IntegratedSecurity && matchingServer && matchingUser)
+                {
+                    username = stored.UserID;
+                    password = stored.Password;
+                }
+            }
+        }
+
         return DatabaseConfigurationService.BuildConnectionString(
-            txtServer.Text, txtInstance.Text, txtDatabase.Text,
-            ddlAuthentication.SelectedValue == "windows", submittedExistingUsername,
-            submittedExistingPassword, chkEncrypt.Checked, chkTrustCertificate.Checked);
+            txtServer.Text, String.Empty, databaseName, integratedSecurity, username,
+            password, chkEncrypt.Checked, chkTrustCertificate.Checked);
     }
 
-    private string BuildNewConnectionString()
+    private void BindExistingDatabaseOptions(List<string> databases)
     {
+        ddlExistingDatabases.Items.Clear();
+        ddlExistingDatabases.Items.Add(new ListItem("-- sélectionner une base --", String.Empty));
+        foreach (string database in databases)
+            ddlExistingDatabases.Items.Add(new ListItem(database, database));
+    }
+
+    private void ClearExistingProgress(bool clearConnection)
+    {
+        if (clearConnection)
+            Session.Remove(ExistingConnectionKey);
+        Session.Remove(ExistingDatabasesKey);
+        Session.Remove(ExistingDatabasesFingerprintKey);
+        Session.Remove(TestedExistingConnectionKey);
+        BindExistingDatabaseOptions(new List<string>());
+        pnlExistingDatabases.Visible = false;
+        btnTestExisting.Visible = false;
+        btnSaveExisting.Visible = false;
+        hfExistingConnectionChanged.Value = "0";
+        hfExistingDatabaseChanged.Value = "0";
+    }
+
+    private bool IsExistingDatabaseListCurrent(string masterConnectionString)
+    {
+        string expected = Session[ExistingDatabasesFingerprintKey] as string;
+        return !String.IsNullOrEmpty(expected) &&
+            FixedTimeTokenEquals(expected, HashConnectionString(masterConnectionString, String.Empty));
+    }
+
+    private bool IsListedExistingDatabase(string databaseName)
+    {
+        List<string> databases = Session[ExistingDatabasesKey] as List<string>;
+        return databases != null && !String.IsNullOrEmpty(databaseName) &&
+            databases.Contains(databaseName);
+    }
+
+    private string BuildNewConnectionString(string databaseName, bool allowStoredCredentials)
+    {
+        string authentication = ddlNewAuthentication.SelectedValue;
+        if (authentication != "sql" && authentication != "windows")
+            throw new ArgumentException("Sélectionnez un mode d’authentification.");
+
+        bool integratedSecurity = authentication == "windows";
+        string username = submittedNewUsername;
+        string password = submittedNewPassword;
+        if (!integratedSecurity && allowStoredCredentials && String.IsNullOrEmpty(password))
+        {
+            string storedConnectionString = Session[NewConnectionKey] as string;
+            if (!String.IsNullOrEmpty(storedConnectionString))
+            {
+                SqlConnectionStringBuilder stored = new SqlConnectionStringBuilder(storedConnectionString);
+                bool matchingServer = String.Equals(stored.DataSource, txtNewServer.Text.Trim(),
+                    StringComparison.OrdinalIgnoreCase);
+                bool matchingUser = String.IsNullOrWhiteSpace(username) ||
+                    String.Equals(stored.UserID, username.Trim(), StringComparison.Ordinal);
+                if (!stored.IntegratedSecurity && matchingServer && matchingUser)
+                {
+                    username = stored.UserID;
+                    password = stored.Password;
+                }
+            }
+        }
+
         return DatabaseConfigurationService.BuildConnectionString(
-            txtNewServer.Text, txtNewInstance.Text, txtNewDatabase.Text,
-            ddlNewAuthentication.SelectedValue == "windows", submittedNewUsername,
-            submittedNewPassword, chkNewEncrypt.Checked, chkNewTrustCertificate.Checked);
+            txtNewServer.Text, String.Empty, databaseName,
+            integratedSecurity, username, password, chkNewEncrypt.Checked,
+            chkNewTrustCertificate.Checked);
     }
 
     private void UpdateSqlCredentialVisibility()
@@ -399,13 +731,7 @@ public partial class ConfigurationBDD : Page
     private void SetMessage(string message, string type)
     {
         lblMessage.Text = HttpUtility.HtmlEncode(message);
-        lblMessage.CssClass = "message " + type;
-    }
-
-    private void RedirectToLogin()
-    {
-        Response.Redirect(VirtualPathUtility.ToAbsolute("~/auth/Login.aspx"), false);
-        Context.ApplicationInstance.CompleteRequest();
+        lblMessage.CssClass = "message-source " + type;
     }
 
     private void LogOperation(string operation)

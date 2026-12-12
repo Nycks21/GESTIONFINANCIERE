@@ -36,3 +36,5 @@ Thumbs.db
 *.config.local
 web.config.local
 web.config
+conn.config
+conn-*.config
